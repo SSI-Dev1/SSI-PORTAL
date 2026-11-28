@@ -4,9 +4,9 @@
 // extra fields SSI GLOBAL asked for in the specification. Change FORM_VERSION when fields change:
 // every submission stores the version it was made with.
 
-export const FORM_VERSION = 'v1-2026-11';
+export const FORM_VERSION = 'v2-2026-11';
 
-export type FieldType = 'text' | 'textarea' | 'email' | 'tel' | 'url' | 'year' | 'count' | 'select' | 'file' | 'checkbox' | 'signature';
+export type FieldType = 'text' | 'textarea' | 'email' | 'tel' | 'url' | 'year' | 'count' | 'select' | 'file' | 'checkbox' | 'signature' | 'postcode' | 'dialcode' | 'phone';
 
 export interface FormField {
   key: string;
@@ -33,19 +33,20 @@ export const FORM_SECTIONS: FormSection[] = [
   {
     id: 'company', title: 'Company / Agency Details', description: 'Mandatory information',
     fields: [
-      { key: 'company_name', label: 'Company / Agency Name', type: 'text', required: true, source: 'screenshot', locked: true, max: 160 },
-      { key: 'company_name_correction', label: 'Correction to the company name (if needed)', type: 'text', source: 'added', max: 160, hint: 'SSI GLOBAL reviews any correction. The registration stays linked to the company it was created for.' },
+      // Pre-filled from the proposal; the applicant can correct it.
+      { key: 'company_name', label: 'Company / Agency Name', type: 'text', required: true, source: 'screenshot', max: 160 },
       { key: 'legal_name', label: 'Registered legal name (if different)', type: 'text', source: 'added', max: 160 },
       { key: 'registration_number', label: 'Company Registration Number (if applicable)', type: 'text', source: 'screenshot', max: 80 },
       { key: 'year_established', label: 'Year of Establishment', type: 'year', required: true, source: 'screenshot' },
       { key: 'country', label: 'Country', type: 'text', required: true, source: 'screenshot', max: 80 },
       { key: 'state', label: 'State', type: 'text', required: true, source: 'screenshot', max: 80 },
       { key: 'city', label: 'City', type: 'text', required: true, source: 'screenshot', max: 80 },
-      { key: 'postal_code', label: 'Postal code', type: 'text', source: 'added', max: 20 },
+      { key: 'postal_code', label: 'Post Code', type: 'postcode', required: true, source: 'added', max: 12 },
       { key: 'office_address', label: 'Full Office Address', type: 'textarea', required: true, source: 'screenshot', max: 500 },
       { key: 'website', label: 'Website (if available)', type: 'url', source: 'screenshot', max: 200 },
       { key: 'company_email', label: 'Company Email Address', type: 'email', required: true, source: 'screenshot', max: 200 },
-      { key: 'contact_number', label: 'Official Contact Number', type: 'tel', required: true, source: 'screenshot' },
+      { key: 'contact_country_code', label: 'Official Contact Number — Country Code', type: 'dialcode', required: true, source: 'added', max: 5, hint: 'Starts with +, e.g. the code of your country' },
+      { key: 'contact_number', label: 'Official Contact Number — Phone Number', type: 'phone', required: true, source: 'screenshot', max: 20, hint: 'Digits only, without the country code' },
       { key: 'company_logo', label: 'Company Logo (Upload)', type: 'file', accept: ['image'], source: 'screenshot', hint: 'JPG or PNG, up to 5 MB.' },
     ],
   },
@@ -77,7 +78,7 @@ export const FORM_SECTIONS: FormSection[] = [
   {
     id: 'documents', title: 'Documents Upload', description: 'PDF, JPG or PNG, up to 10 MB each. Files are stored privately and only SSI GLOBAL can open them.',
     fields: [
-      { key: 'doc_registration_certificate', label: 'Company Registration Certificate (if applicable)', type: 'file', accept: ['pdf', 'image'], source: 'screenshot' },
+      { key: 'doc_registration_certificate', label: 'Incorporation Certificate', type: 'file', accept: ['pdf', 'image'], required: true, source: 'screenshot', hint: 'Required — the company incorporation / registration certificate.' },
       { key: 'doc_business_licence', label: 'Business Licence (if applicable)', type: 'file', accept: ['pdf', 'image'], source: 'screenshot' },
       { key: 'doc_tax_gst', label: 'Tax Registration / GST Certificate (if applicable)', type: 'file', accept: ['pdf', 'image'], source: 'screenshot' },
       { key: 'doc_company_profile', label: 'Company Profile (PDF)', type: 'file', accept: ['pdf'], source: 'screenshot' },
@@ -100,9 +101,9 @@ export const FORM_SECTIONS: FormSection[] = [
       { key: 'decl_consent', label: 'I consent to the processing of business contact information for partnership purposes.', type: 'checkbox', required: true, source: 'screenshot' },
       { key: 'decl_authorised', label: 'I am authorised to submit this registration on behalf of the company.', type: 'checkbox', required: true, source: 'added' },
       { key: 'decl_review', label: 'I understand that submitting this form is a partnership enquiry: it does not create a partnership agreement or give portal access until SSI GLOBAL approves it.', type: 'checkbox', required: true, source: 'added' },
-      { key: 'acceptance_full_name', label: "Your full legal name", type: 'text', required: true, source: 'screenshot', max: 120 },
+      { key: 'acceptance_full_name', label: 'Legal Name', type: 'text', required: true, source: 'screenshot', max: 120, hint: 'The authorised representative who signs the MOU.' },
       { key: 'acceptance_designation', label: 'Designation', type: 'text', required: true, source: 'screenshot', max: 120 },
-      { key: 'acceptance_signature', label: 'Digital signature (type your full legal name again)', type: 'signature', required: true, source: 'screenshot', max: 120, hint: 'Type the same name as in “Your full legal name”.' },
+      // The signature itself is uploaded on the MOU step (an image of the representative's signature).
     ],
   },
 ];
@@ -115,6 +116,10 @@ export type Answers = Record<string, string | boolean | null>;
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
 const TEL = /^\+?[0-9 ()-]{6,20}$/;
+const POSTCODE = /^[A-Za-z0-9][A-Za-z0-9 -]{1,10}[A-Za-z0-9]$/;
+const DIALCODE = /^\+[1-9][0-9]{0,3}$/;
+/** Required documents (the form cannot be submitted without them). */
+export const REQUIRED_FILES = ALL_FIELDS.filter((f) => f.type === 'file' && f.required).map((f) => f.key);
 
 /** Keeps only known fields with safe types and lengths (never trusts the browser). */
 export function sanitizeAnswers(input: unknown): Answers {
@@ -144,6 +149,9 @@ export function fieldProblem(f: FormField, a: Answers, year = new Date().getUTCF
   if (!s) return f.required ? 'Required' : '';
   if (f.type === 'email' && !EMAIL.test(s)) return 'Enter a valid email address';
   if (f.type === 'tel' && !TEL.test(s)) return 'Enter a valid phone number (digits, +, spaces)';
+  if (f.type === 'postcode' && !POSTCODE.test(s)) return 'Enter a valid post code (letters, digits, spaces or -, 3 to 12 characters)';
+  if (f.type === 'dialcode' && !DIALCODE.test(s)) return 'Enter the country code, e.g. +44';
+  if (f.type === 'phone') { const d = s.replace(/[\s-]/g, ''); if (!/^[0-9]{5,14}$/.test(d)) return 'Enter the phone number in digits (5 to 14), without the country code'; }
   if (f.type === 'url' && !/^(https?:\/\/)?[^\s.]+\.[^\s]{2,}$/i.test(s)) return 'Enter a valid website';
   if (f.type === 'year' && !(/^\d{4}$/.test(s) && Number(s) >= 1900 && Number(s) <= year)) return `Enter a year between 1900 and ${year}`;
   if (f.type === 'count' && !(/^\d{1,6}$/.test(s))) return 'Enter a whole number';

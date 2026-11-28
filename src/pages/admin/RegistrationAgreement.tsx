@@ -73,7 +73,7 @@ export function AgreementPanel({ registrationId, regStatus, staffName, isSuper, 
   const [ag, setAg] = useState<RegistrationAgreement | null | undefined>(undefined);
   const [files, setFiles] = useState<AgreementFile[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<'changes' | 'reject' | 'annexure' | 'send' | null>(null);
+  const [dialog, setDialog] = useState<'changes' | 'reject' | 'annexure' | 'send' | 'countersign' | null>(null);
   const [sentLink, setSentLink] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -182,13 +182,16 @@ export function AgreementPanel({ registrationId, regStatus, staffName, isSuper, 
           {canReview && <>
             <Button size="sm" variant="secondary" icon={MessageSquareWarning} onClick={() => setDialog('changes')}>Request Changes</Button>
             <Button size="sm" variant="danger" icon={XCircle} onClick={() => setDialog('reject')}>Reject document</Button>
-            <Button size="sm" icon={CheckCircle2} disabled={!!busy} loading={busy === 'approve'} onClick={() => void run('approve', rpc('approve_agreement_for_countersign', { p_reg: registrationId }), 'Approved for countersigning')}>Approve for Countersigning</Button>
+            {canSign
+              ? <Button size="sm" icon={CheckCircle2} disabled={!!busy} onClick={() => setDialog('countersign')}>Approve</Button>
+              : <Button size="sm" icon={CheckCircle2} disabled={!!busy} loading={busy === 'approve'} onClick={() => void run('approve', rpc('approve_agreement_for_countersign', { p_reg: registrationId }), 'Approved for countersigning')}>Approve for Countersigning</Button>}
           </>}
           {status === 'pending_review' && !['submitted', 'in_review'].includes(regStatus) && <p className="text-xs text-ink-mute">Review the agreement while the registration is submitted or in review.</p>}
           {status === 'approved_for_countersign' && (canSign ? <>
             {signed && <Button size="sm" variant="secondary" icon={Download} onClick={() => void open(signed, true)}>Download partner-signed copy</Button>}
-            <Button size="sm" icon={ShieldCheck} disabled={!!busy} loading={busy === 'countersign'}
-              onClick={() => pick((f) => void run('countersign', uploadPdf(f, 'countersign_upload_url', 'attach_countersigned', { registrationId }), 'Countersigned agreement saved'))}>Upload Countersigned Agreement</Button>
+            <Button size="sm" icon={ShieldCheck} disabled={!!busy} onClick={() => setDialog('countersign')}>Countersign with organisation signature</Button>
+            <Button size="sm" variant="ghost" icon={FileUp} disabled={!!busy} loading={busy === 'countersign'}
+              onClick={() => pick((f) => void run('countersign', uploadPdf(f, 'countersign_upload_url', 'attach_countersigned', { registrationId }), 'Countersigned agreement saved'))}>Upload countersigned PDF instead</Button>
           </> : <p className="self-center text-xs text-ink-mute">Waiting for an authorised SSI GLOBAL signatory to countersign.</p>)}
           {(status === 'countersigned' || status === 'sent' || status === 'completed') && final && <>
             <Button size="sm" variant="secondary" icon={Download} onClick={() => void open(final, true)}>Download final</Button>
@@ -211,6 +214,8 @@ export function AgreementPanel({ registrationId, regStatus, staffName, isSuper, 
         onConfirm={async (note) => { if (await run('reject', rpc('reject_agreement', { p_reg: registrationId, p_note: note }), 'Document rejected')) setDialog(null); }} />
       <NoteDialog open={dialog === 'annexure'} title="Resolve Annexure A" label="How is the commission annexure covered? (recorded for audit)" confirm="Record decision" onClose={() => setDialog(null)}
         onConfirm={async (note) => { if (await run('resolve', rpc('resolve_agreement_annexure', { p_reg: registrationId, p_note: note }), 'Recorded — the agreement can be issued')) setDialog(null); }} />
+      {dialog === 'countersign' && <CountersignDialog registrationId={registrationId} onClose={() => setDialog(null)}
+        onDone={(link) => { setDialog(null); if (link) setSentLink(link); void load(); onChanged(); }} />}
       <SendDialog open={dialog === 'send'} onClose={() => setDialog(null)} onSend={async (email) => {
         setBusy('send');
         const r = await fn<{ emailStatus: string; detail: string | null; link: string }>({ action: 'send_agreement', registrationId, email: email || undefined });
@@ -323,6 +328,57 @@ export function AgreementTemplatesModal({ open, onClose }: { open: boolean; onCl
           </div>
         </Card>
       </div>
+    </Modal>
+  );
+}
+
+/**
+ * Approve → mandatory SSI GLOBAL organisation signature → Submit. The server stamps the authorised
+ * signature on the partner-signed MOU, stores the executed PDF, emails it to the agency and approves
+ * the registration (the agency then becomes Onboarded and appears in Clients & Partnerships).
+ */
+function CountersignDialog({ registrationId, onClose, onDone }: { registrationId: string; onClose: () => void; onDone: (link: string | null) => void }) {
+  const toast = useToast();
+  const [file, setFile] = useState<File | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [ok, setOk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  const pickFile = (f: File | undefined) => {
+    setErr('');
+    if (!f) return;
+    if (!/^image\/(png|jpeg)$/.test(f.type)) return setErr('Upload the signature as a PNG or JPG image.');
+    if (f.size > 2 * 1024 * 1024) return setErr('The image is too large (max 2 MB).');
+    if (url) URL.revokeObjectURL(url);
+    setFile(f); setUrl(URL.createObjectURL(f));
+  };
+  const submit = async () => {
+    if (!file || !ok || busy || !supabase) return;
+    setBusy(true); setErr('');
+    const u = await fn<{ path: string; uploadToken: string }>({ action: 'ssi_signature_upload_url', registrationId, size: file.size });
+    if (!u.ok) { setBusy(false); return setErr(u.error); }
+    const up = await supabase.storage.from('partner-registration-files').uploadToSignedUrl(u.data.path, u.data.uploadToken, file, { contentType: file.type });
+    if (up.error) { setBusy(false); return setErr('The upload failed. Please try again.'); }
+    const r = await fn<{ approved: boolean; emailStatus: string; detail: string | null; link: string }>({ action: 'approve_and_countersign', registrationId, path: u.data.path });
+    setBusy(false);
+    if (!r.ok) return setErr(r.error);
+    toast.success('Approved and countersigned', r.data.emailStatus === 'accepted'
+      ? `The executed MOU was emailed to the agency.${r.data.approved ? ' The agency is now onboarded.' : ''}`
+      : `The executed MOU is saved, but the email was not sent (${r.data.detail ?? r.data.emailStatus}). Share the private link shown below.`);
+    onDone(r.data.emailStatus === 'accepted' ? null : r.data.link);
+  };
+  return (
+    <Modal open onClose={onClose} title="Approve and countersign" subtitle="Upload the SSI GLOBAL organisation authorised signature, then submit." dirty={!!file}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button icon={ShieldCheck} disabled={!file || !ok || busy} loading={busy} onClick={() => void submit()}>Submit</Button></>}>
+      <Field label="SSI GLOBAL Organization Authorized Signature" required hint="PNG or JPG, up to 2 MB. It is placed on SSI GLOBAL's signature line with today's date.">
+        <input type="file" accept="image/png,image/jpeg" aria-label="SSI GLOBAL Organization Authorized Signature" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }}
+          className="block w-full text-sm text-ink file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-rust dark:file:bg-brand-500/10" />
+      </Field>
+      {url && <img src={url} alt="Signature preview" className="mt-3 max-h-24 rounded-lg border border-line bg-white p-2" />}
+      <div className="mt-4"><Checkbox checked={ok} onCheckedChange={setOk} label="I have reviewed the company information, documents, the partner's signature and the MOU, and I am authorised to sign for SSI GLOBAL." /></div>
+      <p className="mt-3 text-xs text-ink-mute">Submitting approves the registration, generates the executed MOU PDF (both signatures), saves it to the agent's record and emails it to the agency. Portal access is created separately.</p>
+      {err && <Alert tone="error" className="mt-3">{err}</Alert>}
     </Modal>
   );
 }

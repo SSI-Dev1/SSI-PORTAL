@@ -14,7 +14,7 @@
 // Partner (signed in, activated):
 //   my_agreement         download URL of the partner's own countersigned agreement
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.117.3';
-import { LAYOUTS, fillAgreement, inspectPdf, sha256, type Particulars } from '../_shared/agreementPdf.ts';
+import { LAYOUTS, fillAgreement, inspectPdf, sha256, signatureImageKind, stampSignature, type Particulars } from '../_shared/agreementPdf.ts';
 import { annexureFromProposal } from '../_shared/annexurePdf.ts';
 import type { ProposalArrangement } from '../_shared/proposal.ts';
 import { sendViaBrevo, escapeHtml, type MailConfig } from '../_shared/credentials.ts';
@@ -22,6 +22,7 @@ import { safeFileName, sha256Hex } from '../_shared/registration.ts';
 
 export const BUCKET = 'partner-registration-files';
 export const MAX_AGREEMENT = 10 * 1024 * 1024;
+export const MAX_SIGNATURE = 2 * 1024 * 1024;
 const URL_SECONDS = 600;
 
 export class AgreementFail extends Error {
@@ -35,7 +36,7 @@ const todayIST = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice
 /** Agreement particulars from the registration answers, or the labels of what is missing. */
 export function particularsFrom(a: Answers, companyName: string): { values: Omit<Particulars, 'agreementDate' | 'reference' | 'templateLabel'>; missing: string[] } {
   const values = {
-    companyName: str(a.legal_name) || str(companyName),
+    companyName: str(a.legal_name) || str(a.company_name) || str(companyName),
     countryState: [str(a.state), str(a.country)].filter(Boolean).join(', '),
     address: [str(a.office_address), str(a.city), str(a.postal_code)].filter(Boolean).join(', '),
     representativeName: str(a.acceptance_full_name),
@@ -67,10 +68,11 @@ async function currentFile(admin: SupabaseClient, regId: string, kind: string) {
   return (data?.[0] ?? null) as Record<string, unknown> | null;
 }
 
-async function storeFile(admin: SupabaseClient, regId: string, kind: string, bytes: Uint8Array, meta: { name: string; pages: number; templateId?: string | null; by?: string | null }) {
+async function storeFile(admin: SupabaseClient, regId: string, kind: string, bytes: Uint8Array, meta: { name: string; pages: number; templateId?: string | null; by?: string | null; image?: 'png' | 'jpg' }) {
   const version = await nextVersion(admin, regId, kind);
-  const path = `${regId}/agreement/${kind}-v${version}-${crypto.randomUUID()}.pdf`;
-  const up = await admin.storage.from(BUCKET).upload(path, bytes, { contentType: 'application/pdf', upsert: false });
+  const ext = meta.image ?? 'pdf';
+  const path = `${regId}/agreement/${kind}-v${version}-${crypto.randomUUID()}.${ext}`;
+  const up = await admin.storage.from(BUCKET).upload(path, bytes, { contentType: meta.image ? `image/${meta.image === 'jpg' ? 'jpeg' : 'png'}` : 'application/pdf', upsert: false });
   if (up.error) throw new AgreementFail(500, 'The document could not be stored.');
   const { data, error } = await admin.from('registration_agreement_files').insert({
     registration_id: regId, kind, version, template_id: meta.templateId ?? null, storage_path: path, sha256: await sha256(bytes), size: bytes.length,
@@ -204,6 +206,53 @@ export async function publicAgreementAction(admin: SupabaseClient, action: strin
   const { data: ag } = await admin.from('registration_agreements').select('status').eq('registration_id', id).maybeSingle();
   if (!reg.agreement_required || !ag || !['ready', 'partner_signed', 'changes_requested'].includes(String(ag.status))) {
     throw new AgreementFail(409, 'The agreement cannot be changed now.');
+  }
+  // ---- Online signing (Section 6): the authorised representative's signature image is stamped onto
+  // the generated agreement by the server — the agreement text is never changed by the partner.
+  if (action === 'signature_upload_url') {
+    const size = Number(body.size ?? 0);
+    if (!(size > 0 && size <= MAX_SIGNATURE)) throw new AgreementFail(400, 'Upload the signature as a PNG or JPG image of up to 2 MB.');
+    const path = `${id}/agreement/signature-upload-${crypto.randomUUID()}`;
+    const { data, error } = await admin.storage.from(BUCKET).createSignedUploadUrl(path);
+    if (error || !data) throw new AgreementFail(500, 'The upload could not be prepared.');
+    return { path, uploadToken: data.token };
+  }
+  if (action === 'sign_agreement') {
+    const path = String(body.path ?? '');
+    if (!path.startsWith(`${id}/agreement/signature-upload-`) || path.includes('..')) throw new AgreementFail(400, 'Unknown upload.');
+    const a = (reg.answers ?? {}) as Answers;
+    const legal = str(body.legalName), designation = str(body.designation);
+    const norm = (x: string) => x.toLowerCase().replace(/\s+/g, ' ');
+    if (!legal || !designation) throw new AgreementFail(400, 'Enter the Legal Name and Designation of the person signing.');
+    if (norm(legal) !== norm(str(a.acceptance_full_name)) || norm(designation) !== norm(str(a.acceptance_designation))) {
+      throw new AgreementFail(400, 'The Legal Name and Designation must match the Declaration — save the form first if you changed them.');
+    }
+    const { data: blob, error } = await admin.storage.from(BUCKET).download(path);
+    if (error || !blob) throw new AgreementFail(400, 'The signature did not finish uploading. Please try again.');
+    const img = new Uint8Array(await blob.arrayBuffer());
+    await admin.storage.from(BUCKET).remove([path]);
+    const kind = signatureImageKind(img);
+    if (!kind || img.length > MAX_SIGNATURE) throw new AgreementFail(400, 'Upload the signature as a PNG or JPG image of up to 2 MB.');
+    const generated = await currentFile(admin, id, 'generated');
+    if (!generated) throw new AgreementFail(409, 'Open the agreement first, then sign it.');
+    const { data: tpl } = await admin.from('agreement_templates').select('layout').eq('id', String(generated.template_id ?? '')).maybeSingle();
+    if (!tpl || !LAYOUTS[String(tpl.layout)]) throw new AgreementFail(409, 'This agreement cannot be signed online. Please contact SSI GLOBAL.');
+    const { data: gblob } = await admin.storage.from(BUCKET).download(String(generated.storage_path));
+    if (!gblob) throw new AgreementFail(503, 'The agreement could not be loaded. Please try again.');
+    const today = todayIST();
+    let out: { bytes: Uint8Array; pages: number };
+    try {
+      out = await stampSignature(new Uint8Array(await gblob.arrayBuffer()), String(tpl.layout), 'partner', img, today);
+    } catch {
+      throw new AgreementFail(400, 'This image could not be used as a signature. Upload a clear PNG or JPG.');
+    }
+    const sig = await storeFile(admin, id, 'partner_signature', img, { name: `partner-signature.${kind}`, pages: 1, image: kind });
+    await supersede(admin, id, 'partner_signature', String(sig.id));
+    const file = await storeFile(admin, id, 'partner_signed', out.bytes, { name: `SSI-GLOBAL-Partnership-Agreement-${reg.reference}-signed.pdf`, pages: out.pages, templateId: String(generated.template_id ?? '') || null });
+    await supersede(admin, id, 'partner_signed', String(file.id));
+    await admin.from('registration_agreements').update({ status: 'partner_signed', updated_at: new Date().toISOString() }).eq('registration_id', id);
+    await event(admin, id, 'agreement_signed_online', { version: file.version, sha256: file.sha256, signature: sig.sha256, signed_by: legal, designation, date: today });
+    return { ok: true, previewUrl: await signedUrl(admin, String(file.storage_path)) };
   }
   if (action === 'agreement_upload_url') {
     const size = Number(body.size ?? 0);
@@ -380,31 +429,110 @@ export async function staffAgreementAction(admin: SupabaseClient, user: Supabase
   if (action === 'send_agreement') {
     if (!manager && !signer) throw new AgreementFail(403, 'Not allowed.');
     if (!ag || !['countersigned', 'sent', 'completed'].includes(String(ag.status))) throw new AgreementFail(409, 'Countersign the agreement before sending it.');
-    const file = await currentFile(admin, regId, 'countersigned');
-    if (!file) throw new AgreementFail(409, 'Upload the countersigned agreement first.');
-    const a = (reg.answers ?? {}) as Answers;
-    const to = str(body.email) || str(a.registered_email) || str(a.company_email) || str(a.contact_email) || str(reg.intended_email);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new AgreementFail(400, 'No email address for this agency.');
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    const token = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-    const expires = new Date(Date.now() + 30 * 86400_000);
-    const url = `${mail.portalUrl.replace(/\/$/, '')}/#/agreement/${token}`;
-    let status: 'accepted' | 'failed' | 'not_configured' = 'not_configured';
-    let detail: string | null = 'Email is not configured';
-    if (mail.apiKey && mail.fromAddress) {
-      const sent = await sendViaBrevo(mail, { email: to, name: reg.company_name }, countersignedEmail(reg.company_name, url, expires), fetch, 'agreement-final');
-      status = sent.ok ? 'accepted' : 'failed';
-      detail = sent.ok ? null : sent.detail;
+    return { ok: true, ...(await sendFinalAgreement(admin, reg, String(ag.status), me, mail, str(body.email))) };
+  }
+
+  // ---- Approve + SSI GLOBAL countersignature in one step (Partnership Officer or signatory): the
+  // organisation's authorised signature image is stamped onto the partner-signed agreement, the
+  // executed PDF is stored as the final version, emailed to the agency (attached, plus a private
+  // link), and the registration is approved so the agency becomes Onboarded and appears in Clients &
+  // Partnerships (0063). Nothing is marked executed unless the countersigned PDF was stored.
+  if (action === 'ssi_signature_upload_url') {
+    if (!signer) throw new AgreementFail(403, 'Only an authorised SSI GLOBAL signatory can countersign agreements.');
+    const size = Number(body.size ?? 0);
+    if (!(size > 0 && size <= MAX_SIGNATURE)) throw new AgreementFail(400, 'Upload the signature as a PNG or JPG image of up to 2 MB.');
+    const path = `${regId}/agreement/ssi-signature-upload-${crypto.randomUUID()}`;
+    const { data, error } = await admin.storage.from(BUCKET).createSignedUploadUrl(path);
+    if (error || !data) throw new AgreementFail(500, 'The upload could not be prepared.');
+    return { path, uploadToken: data.token };
+  }
+  if (action === 'approve_and_countersign') {
+    if (!signer) throw new AgreementFail(403, 'Only an authorised SSI GLOBAL signatory can countersign agreements.');
+    if (!ag || !['pending_review', 'approved_for_countersign'].includes(String(ag.status))) throw new AgreementFail(409, 'There is no partner-signed agreement waiting for approval.');
+    const path = String(body.path ?? '');
+    if (!path.startsWith(`${regId}/agreement/ssi-signature-upload-`) || path.includes('..')) throw new AgreementFail(400, 'Upload the SSI GLOBAL authorised signature first.');
+    const { data: blob, error } = await admin.storage.from(BUCKET).download(path);
+    if (error || !blob) throw new AgreementFail(400, 'The signature did not finish uploading. Please try again.');
+    const img = new Uint8Array(await blob.arrayBuffer());
+    await admin.storage.from(BUCKET).remove([path]);
+    const kind = signatureImageKind(img);
+    if (!kind || img.length > MAX_SIGNATURE) throw new AgreementFail(400, 'Upload the signature as a PNG or JPG image of up to 2 MB.');
+    const signed = await currentFile(admin, regId, 'partner_signed');
+    if (!signed) throw new AgreementFail(409, 'The partner-signed agreement is missing.');
+    const { data: tpl } = await admin.from('agreement_templates').select('layout').eq('id', String(signed.template_id ?? '')).maybeSingle();
+    if (!tpl || !LAYOUTS[String(tpl.layout)]) throw new AgreementFail(409, 'This agreement was signed outside the online flow — download it, countersign and use “Upload Countersigned Agreement”.');
+    const { data: sblob } = await admin.storage.from(BUCKET).download(String(signed.storage_path));
+    if (!sblob) throw new AgreementFail(503, 'The partner-signed agreement could not be loaded.');
+    let out: { bytes: Uint8Array; pages: number };
+    try {
+      out = await stampSignature(new Uint8Array(await sblob.arrayBuffer()), String(tpl.layout), 'ssi', img, todayIST());
+    } catch {
+      throw new AgreementFail(400, 'This image could not be used as a signature. Upload a clear PNG or JPG.');
     }
-    await admin.from('registration_agreements').update({
-      delivery_token_hash: await sha256Hex(token), delivery_expires_at: expires.toISOString(), sent_by: me, sent_at: new Date().toISOString(),
-      email_status: status, email_detail: detail, status: ag.status === 'completed' ? 'completed' : 'sent', updated_at: new Date().toISOString(),
-    }).eq('registration_id', regId);
-    await event(admin, regId, 'agreement_sent', { email_status: status }, me);
-    // The link is returned once so it can be shared another way if email fails (never stored in clear).
-    return { ok: true, emailStatus: status, detail, link: url, expiresAt: expires.toISOString() };
+    // 1. Approve the partner-signed copy (as the signed-in reviewer: the database checks who may).
+    if (ag.status === 'pending_review') {
+      const { error: e1 } = await user.rpc('approve_agreement_for_countersign', { p_reg: regId });
+      if (e1) throw new AgreementFail(403, e1.message.includes('Only') ? e1.message : 'The agreement could not be approved.');
+    }
+    // 2. The executed PDF and the signature image (kept for the record).
+    const sig = await storeFile(admin, regId, 'ssi_signature', img, { name: `ssi-signature.${kind}`, pages: 1, by: me, image: kind });
+    const file = await storeFile(admin, regId, 'countersigned', out.bytes, { name: `SSI-GLOBAL-Partnership-Agreement-${reg.reference}-executed.pdf`, pages: out.pages, by: me });
+    await supersede(admin, regId, 'countersigned', String(file.id));
+    const { data: upd } = await admin.from('registration_agreements').update({ status: 'countersigned', countersigned_by: me, countersigned_at: new Date().toISOString(), version_flag: null, updated_at: new Date().toISOString() })
+      .eq('registration_id', regId).eq('status', 'approved_for_countersign').select('registration_id');
+    if (!upd?.length) throw new AgreementFail(409, 'The agreement changed in the meantime. Reload and try again.');
+    await event(admin, regId, 'agreement_countersigned', { version: file.version, sha256: file.sha256, signature: sig.sha256, online: true }, me);
+    // 3. Approve the registration (→ Onboarded + Clients & Partnerships, 0063) when it is still under review.
+    const { data: rs } = await admin.from('partner_registrations').select('status').eq('id', regId).single();
+    let approved = rs?.status === 'approved' || rs?.status === 'activated';
+    if (!approved && ['submitted', 'in_review'].includes(String(rs?.status))) {
+      const { error: e3 } = await user.rpc('approve_registration', { p_id: regId, p_note: str(body.note) || null });
+      approved = !e3;
+    }
+    // 4. Email the executed agreement (attached + private link); a failed email is recorded, never hidden.
+    const sent = await sendFinalAgreement(admin, reg, 'countersigned', me, mail, '', out.bytes);
+    return { ok: true, approved, ...sent };
   }
   throw new AgreementFail(400, 'Unknown request.');
+}
+
+/** Emails the executed agreement: attached when given, and always a private expiring link. */
+async function sendFinalAgreement(admin: SupabaseClient, reg: { id: string; reference: string; company_name: string; answers: unknown; intended_email: string | null },
+                                  agStatus: string, me: string, mail: MailConfig, email: string, pdf?: Uint8Array) {
+  const regId = reg.id;
+  const file = await currentFile(admin, regId, 'countersigned');
+  if (!file) throw new AgreementFail(409, 'Upload the countersigned agreement first.');
+  const a = (reg.answers ?? {}) as Answers;
+  const to = email || str(a.registered_email) || str(a.company_email) || str(a.contact_email) || str(reg.intended_email);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new AgreementFail(400, 'No email address for this agency.');
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const token = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const expires = new Date(Date.now() + 30 * 86400_000);
+  const url = `${mail.portalUrl.replace(/\/$/, '')}/#/agreement/${token}`;
+  let status: 'accepted' | 'failed' | 'not_configured' = 'not_configured';
+  let detail: string | null = 'Email is not configured';
+  if (mail.apiKey && mail.fromAddress) {
+    const m = countersignedEmail(reg.company_name, url, expires);
+    let pdfBytes = pdf;
+    if (!pdfBytes) { const { data: b } = await admin.storage.from(BUCKET).download(String(file.storage_path)); if (b) pdfBytes = new Uint8Array(await b.arrayBuffer()); }
+    const attachments = pdfBytes && pdfBytes.length < 8 * 1024 * 1024 ? [{ name: String(file.file_name), content: encodeBase64(pdfBytes) }] : undefined;
+    const sent = await sendViaBrevo(mail, { email: to, name: reg.company_name }, { ...m, attachments }, fetch, 'agreement-final');
+    status = sent.ok ? 'accepted' : 'failed';
+    detail = sent.ok ? null : sent.detail;
+  }
+  await admin.from('registration_agreements').update({
+    delivery_token_hash: await sha256Hex(token), delivery_expires_at: expires.toISOString(), sent_by: me, sent_at: new Date().toISOString(),
+    email_status: status, email_detail: detail, status: agStatus === 'completed' ? 'completed' : 'sent', updated_at: new Date().toISOString(),
+  }).eq('registration_id', regId);
+  await event(admin, regId, 'agreement_sent', { email_status: status, attached: !!pdf }, me);
+  // The link is returned once so it can be shared another way if email fails (never stored in clear).
+  return { emailStatus: status, detail, link: url, expiresAt: expires.toISOString() };
+}
+
+function encodeBase64(b: Uint8Array) {
+  let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
 }
 
 export function countersignedEmail(company: string, url: string, expires: Date) {

@@ -31,6 +31,10 @@ export interface AgreementLayout {
   partnerParagraph: { page: number; x: number; y: number; w: number; h: number; size: number; leading: number };
   ssiDateBox: { page: number; x: number; y: number; w: number; h: number };
   partnerBlock: { page: number; signatory: [number, number]; company: [number, number]; designation: [number, number]; right: number };
+  /** Where uploaded signature images and the partner's signing date go (measured; next to "Signature & Seal"). */
+  partnerSignature: { page: number; x: number; y: number; w: number; h: number };
+  partnerDate: { page: number; x: number; y: number };
+  ssiSignature: { page: number; x: number; y: number; w: number; h: number };
 }
 
 // "MEMORANDUM OF UNDERSTANDING / STRATEGIC RECRUITMENT PARTNER AGREEMENT" — Domestic, 13 pages
@@ -43,6 +47,10 @@ export const LAYOUTS: Record<string, AgreementLayout> = {
     partnerParagraph: { page: 0, x: 51, y: 262, w: 492, h: 101, size: 11.2, leading: 19.9 },
     ssiDateBox: { page: 12, x: 80.5, y: 289, w: 75, h: 18 },
     partnerBlock: { page: 12, signatory: [174, 194.2], company: [145, 176.6], designation: [124, 159.6], right: 540 },
+    // "Signature & Seal" labels: SSI at (52.5, 258.8), Partner at (52.5, 107.0); Partner "Date:" at (52.5, 141.6).
+    partnerSignature: { page: 12, x: 150, y: 96, w: 180, h: 42 },
+    partnerDate: { page: 12, x: 84, y: 141.6 },
+    ssiSignature: { page: 12, x: 150, y: 248, w: 180, h: 42 },
   },
 };
 
@@ -201,4 +209,46 @@ export async function inspectPdf(bytes: Uint8Array): Promise<{ problems: string[
 export async function sha256(bytes: Uint8Array): Promise<string> {
   const h = await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>);
   return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Image kind of an uploaded signature (PNG or JPEG only, by content). */
+export function signatureImageKind(bytes: Uint8Array): 'png' | 'jpg' | null {
+  if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'png';
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
+  return null;
+}
+
+const longDate = (iso: string) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d}${ordinal(d)} ${MONTHS[m - 1]} ${y}`;
+};
+
+/**
+ * Stamps a signature image onto an agreement generated from a measured layout — the partner's (with the
+ * signing date next to "Date:") or SSI GLOBAL's countersignature (with the SSI date). Nothing else in
+ * the document changes; the image is scaled to fit its box, keeping its proportions.
+ */
+export async function stampSignature(agreement: Uint8Array, layoutId: string, who: 'partner' | 'ssi', image: Uint8Array, dateIso: string): Promise<{ bytes: Uint8Array; pages: number }> {
+  const layout = LAYOUTS[layoutId];
+  if (!layout) throw new Error('UNKNOWN_LAYOUT');
+  const kind = signatureImageKind(image);
+  if (!kind) throw new Error('NOT_AN_IMAGE');
+  const doc = await PDFDocument.load(agreement);
+  const img = kind === 'png' ? await doc.embedPng(image) : await doc.embedJpg(image);
+  const box = who === 'partner' ? layout.partnerSignature : layout.ssiSignature;
+  const page = doc.getPages()[box.page];
+  const scale = Math.min(box.w / img.width, box.h / img.height, 1);
+  const w = img.width * scale, h = img.height * scale;
+  page.drawImage(img, { x: box.x, y: box.y + (box.h - h) / 2, width: w, height: h });
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  if (who === 'partner') {
+    page.drawText(longDate(dateIso), { x: layout.partnerDate.x, y: layout.partnerDate.y, size: 11.2, font, color: rgb(0.08, 0.08, 0.08) });
+  } else {
+    const b = layout.ssiDateBox;
+    whiteOut(doc.getPages()[b.page], b);
+    // "Date:" stays from the template; the value goes where the template's own date was.
+    drawFitted(doc.getPages()[b.page], font, longDate(dateIso), b.x + 3, b.y + 5, b.w + 90);
+  }
+  const bytes = await doc.save();
+  return { bytes, pages: doc.getPageCount() };
 }

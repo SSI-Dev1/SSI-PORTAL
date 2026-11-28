@@ -79,3 +79,22 @@ Deno.test('layout is measured for the 13-page Domestic agreement', () => {
   assert(LAYOUTS.ssi_domestic_v1.pages === 13, 'pages');
   void StandardFonts;
 });
+
+Deno.test('online signing: signature images are stamped on the partner and SSI lines with dates (0069)', async () => {
+  const { stampSignature, signatureImageKind } = await import('./agreementPdf.ts');
+  const { PDFDocument } = await import('npm:pdf-lib@1.17.1');
+  const blank = await PDFDocument.create();
+  for (let i = 0; i < 13; i++) blank.addPage([595.3, 841.9]);
+  const base = await blank.save();
+  // 1×1 transparent PNG
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), (c) => c.charCodeAt(0));
+  assert(signatureImageKind(png) === 'png', 'PNG recognised');
+  assert(signatureImageKind(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a])) === null, 'a PDF is not a signature image');
+  const partner = await stampSignature(base, 'ssi_domestic_v1', 'partner', png, '2026-11-29');
+  const both = await stampSignature(partner.bytes, 'ssi_domestic_v1', 'ssi', png, '2026-11-30');
+  assert(both.pages === 13, 'no page added or removed');
+  assert(both.bytes.length > base.length, 'the signatures and dates were added');
+  let threw = false;
+  try { await stampSignature(base, 'ssi_domestic_v1', 'partner', new Uint8Array([1, 2, 3]), '2026-11-29'); } catch { threw = true; }
+  assert(threw, 'anything that is not PNG / JPG is refused');
+});

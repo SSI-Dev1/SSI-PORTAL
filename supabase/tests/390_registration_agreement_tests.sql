@@ -52,7 +52,7 @@ select pg_temp.check('agreement_countersign' = any (public.staff_modules()), 'Co
 select pg_temp.check(not exists (select 1 from unnest(array['admin_staff', 'application_manager', 'assessment_staff', 'finance_staff', 'support_staff']) r
                                  where 'agreement_countersign' = any (public.role_default_permissions(r))), 'no role (Admin Staff, Partnership, Partner Success…) gets it by default');
 select pg_temp.act_as(:admin);
-select pg_temp.check(not public.can_countersign_agreements(), 'an ordinary admin cannot countersign');
+select pg_temp.check(public.can_countersign_agreements() = public.can_manage_registrations(), 'an admin countersigns only with Partner registrations (0069: approve + countersign by Partnership Officers)');
 select pg_temp.act_as(:super);
 select pg_temp.check(public.can_countersign_agreements(), 'a Super Admin can');
 select pg_temp.trusted();

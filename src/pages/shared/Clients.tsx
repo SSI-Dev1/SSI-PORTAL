@@ -3,7 +3,8 @@
 // Client details: contact details and Log Activity only for my own clients.
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Award, Briefcase, Building2, CalendarClock, ClipboardList, FileStack, Hourglass, NotebookPen, Plus, Send, Users } from 'lucide-react';
+import { ArrowLeft, Award, Briefcase, ListChecks, Building2, CalendarClock, ClipboardList, FileStack, Hourglass, NotebookPen, Plus, Send, Users } from 'lucide-react';
+import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { Alert, Badge, Button, Card, CardHeader, DatePicker, EmptyState, Field, FilterSelect, Modal, PageHeader, Pagination, SearchInput, Segmented, Select, Table, Textarea, usePaged } from '../../components/ui';
 import { KPI } from '../../components/hr';
 import { leadQueue, useLeads } from '../../lib/leads';
@@ -115,6 +116,8 @@ export function ClientDetail() {
   const acts = useClientActivities(key);
   const { db, session } = useStore();
   const [log, setLog] = useState(false);
+  const [taskOpen, setTaskOpen] = useState(false);
+  const [taskRev, setTaskRev] = useState(0);
   const c = dir.data?.find((x) => x.key === key);
   const m = mine.data?.find((x) => x.key === key);
   const name = (id: string) => db.staff.find((s) => s.id === id)?.fullName ?? (id === session?.userId ? session?.name : 'Employee');
@@ -124,7 +127,13 @@ export function ClientDetail() {
     <>
       <Link to=".." relative="path" className="mb-3 inline-flex items-center gap-1 text-sm text-ink-soft hover:text-heading"><ArrowLeft className="h-4 w-4" />Back</Link>
       <PageHeader title={c.name} subtitle={<span className="flex flex-wrap items-center gap-2"><Badge tone={STATUS[c.business_status].tone}>{STATUS[c.business_status].label}</Badge>{c.mine ? <Badge tone="orange">My client</Badge> : <Badge tone="slate">Read-only</Badge>}</span>}
-        actions={c.mine ? <Button icon={NotebookPen} onClick={() => setLog(true)}>Log activity</Button> : undefined} />
+        actions={<>
+          {canRaiseRecordTasks(session) && <Button variant="secondary" icon={ListChecks} onClick={() => setTaskOpen(true)}>Assign / Escalate</Button>}
+          {c.mine && <Button icon={NotebookPen} onClick={() => setLog(true)}>Log activity</Button>}
+        </>} />
+      {taskOpen && <RecordTaskModal open onClose={() => setTaskOpen(false)} clientId={c.partner_id ?? undefined} agencyId={c.partner_id ? undefined : c.agency_id ?? undefined}
+        recordLabel={`Client · ${c.name}`} onSaved={() => setTaskRev((n) => n + 1)} />}
+      <RecordTaskHistory clientId={c.partner_id ?? undefined} agencyId={c.partner_id ? undefined : c.agency_id ?? undefined} rev={taskRev} className="mb-4" />
       {!c.mine && <Alert tone="info" className="mb-4">This client is not assigned to you. You can see its basic details; contact details, applications and activity logging are for its Sub Officer.</Alert>}
       <div className="grid gap-4 lg:grid-cols-3 [&>*]:min-w-0">
         <Card>

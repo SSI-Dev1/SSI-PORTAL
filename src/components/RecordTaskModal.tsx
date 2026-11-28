@@ -19,10 +19,16 @@ interface Form { title: string; description: string; to: string; due: string; pr
 const today = () => companyDate(new Date());
 const blank = (): Form => ({ title: '', description: '', to: '', due: today(), priority: 'Normal', notes: '', reason: '' });
 
-export function RecordTaskModal({ open, onClose, studentId, applicationId, recordLabel, onSaved }: {
+/** The record a task is raised from: exactly one of these. */
+export interface TaskRecordRef { studentId?: string | null; applicationId?: string | null; agencyId?: string | null; linkedinId?: string | null; clientId?: string | null }
+const refArgs = (r: TaskRecordRef) => ({
+  p_student: r.applicationId ? null : r.studentId ?? null, p_app: r.applicationId ?? null,
+  p_agency: r.agencyId ?? null, p_linkedin: r.linkedinId ?? null, p_client: r.clientId ?? null,
+});
+
+export function RecordTaskModal({ open, onClose, studentId, applicationId, agencyId, linkedinId, clientId, recordLabel, onSaved }: TaskRecordRef & {
   open: boolean; onClose: () => void;
   /** The record the action was started from (an application implies its student). */
-  studentId?: string | null; applicationId?: string | null;
   /** Shown read-only in the form, e.g. "SSI-24106 · Student A — University B". */
   recordLabel: string;
   onSaved?: () => void;
@@ -33,6 +39,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, recor
   const [f, setF] = useState<Form>(blank);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [owner, setOwner] = useState<string | null>(null);
   const requestId = useRef(crypto.randomUUID());
 
   useEffect(() => {
@@ -41,11 +48,13 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, recor
     if (!supabase) { setPeople([]); return; }
     let alive = true;
     setPeople(null);
-    void supabase.rpc('record_task_people', { p_student: applicationId ? null : studentId ?? null, p_app: applicationId ?? null }).then(({ data, error: e }) => {
+    const args = refArgs({ studentId, applicationId, agencyId, linkedinId, clientId });
+    void supabase.rpc('record_task_people', args).then(({ data, error: e }) => {
       if (alive) setPeople(e ? [] : ((data ?? []) as Person[]));
     });
+    void supabase.rpc('record_task_context', args).then(({ data }) => { if (alive) setOwner(((data ?? null) as { owner_name?: string | null } | null)?.owner_name ?? null); });
     return () => { alive = false; };
-  }, [open, studentId, applicationId]);
+  }, [open, studentId, applicationId, agencyId, linkedinId, clientId]);
 
   const assignable = (people ?? []).filter((p) => p.kind === 'assign');
   const chain = (people ?? []).filter((p) => p.kind === 'escalate');
@@ -66,7 +75,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, recor
     if (!valid || busy || !supabase) return;
     setBusy(true);
     const { error: e } = await supabase.rpc('create_record_task', {
-      p_category: mode, p_student: applicationId ? null : studentId ?? null, p_app: applicationId ?? null,
+      p_category: mode, ...refArgs({ studentId, applicationId, agencyId, linkedinId, clientId }),
       p_title: f.title.trim(), p_description: f.description.trim() || null, p_assignee: f.to, p_priority: f.priority, p_due: f.due,
       p_notes: f.notes.trim() || null, p_reason: mode === 'escalation' ? f.reason.trim() : null, p_request: requestId.current,
     });
@@ -80,17 +89,17 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, recor
 
   const noOne = people !== null && list.length === 0;
   return (
-    <Modal open={open} onClose={onClose} title="Assign task or escalate" subtitle={recordLabel}
+    <Modal open={open} onClose={onClose} title="Assign or escalate" subtitle={recordLabel}
       dirty={!!f.title.trim() || !!f.reason.trim()}
       footer={<>
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
         <Button icon={mode === 'task' ? Send : ArrowUpRight} disabled={!valid || busy || noOne} loading={busy} onClick={() => void submit()}>
-          {mode === 'task' ? 'Assign task' : 'Escalate'}
+          {mode === 'task' ? 'Submit Assignment' : 'Submit Escalation'}
         </Button>
       </>}>
       <div className="mb-5 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Action">
-        {([['task', UserPlus, 'Assign task', 'Delegate a piece of work to your team or the Application Team'],
-           ['escalation', ArrowUpRight, 'Escalate', 'Send an issue to your reporting manager or a higher authority']] as const).map(([m, Icon, label, hint]) => (
+        {([['task', UserPlus, 'Assign to Junior', 'Delegate this case to someone in your team (or the Application Team)'],
+           ['escalation', ArrowUpRight, 'Escalate to Senior', 'Send this case to your reporting manager, Senior IRM or Admin']] as const).map(([m, Icon, label, hint]) => (
           <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => switchMode(m)}
             className={cn('rounded-xl border p-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300',
               mode === m ? 'border-rust bg-brand-50/60 ring-1 ring-rust dark:bg-brand-500/10' : 'border-line hover:border-brand-200')}>
@@ -99,30 +108,35 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, recor
           </button>
         ))}
       </div>
-      <p className="mb-4 text-xs text-ink-mute">The {applicationId ? 'application' : 'student'} itself does not change — its status, Assigned staff and officers stay as they are.</p>
+      <p className="mb-4 text-xs text-ink-mute">The record itself does not change — its status, assigned people and history stay as they are. A task is created for the person you choose, linked to this record.</p>
       {noOne && (
         <Alert tone="info" className="mb-4">
-          {mode === 'task' ? 'There is no one you can assign tasks to for this record. Use Escalate to send it to your manager.' : 'No escalation recipient is configured for you. Ask HR to set your reporting manager.'}
+          {mode === 'task' ? 'There is no junior team member you can assign this to. Use Escalate to Senior instead.' : 'No senior recipient is configured for you. Ask HR to set your reporting manager.'}
         </Alert>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={applicationId ? 'Related application' : 'Related student'} className="sm:col-span-2">
+        <Field label="Related record" className="sm:col-span-2">
           <div className="flex items-center gap-2 rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm text-heading"><ClipboardList className="h-4 w-4 text-ink-mute" />{recordLabel}</div>
         </Field>
+        {mode === 'escalation' && (
+          <Field label="Original assigned person" className="sm:col-span-2">
+            <div className="rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm text-heading">{owner ?? 'Not assigned'}</div>
+          </Field>
+        )}
         <Field label={mode === 'task' ? 'Task title' : 'Escalation subject'} required className="sm:col-span-2">
           <Input value={f.title} maxLength={300} onChange={(e) => set('title', e.target.value)}
             placeholder={mode === 'task' ? 'e.g. Follow up on pending documents' : 'e.g. University not responding to the offer request'} />
         </Field>
         {mode === 'escalation' && (
-          <Field label="Reason for escalation" required className="sm:col-span-2" hint={f.reason && f.reason.trim().length < 10 ? 'At least 10 characters' : 'Why this needs a manager'}>
+          <Field label="Escalation reason" required className="sm:col-span-2" hint={f.reason && f.reason.trim().length < 10 ? 'At least 10 characters' : 'Why this needs a manager'}>
             <Textarea rows={2} maxLength={2000} value={f.reason} onChange={(e) => set('reason', e.target.value)} />
           </Field>
         )}
-        <Field label={mode === 'task' ? 'Task description' : 'Issue description'} className="sm:col-span-2">
+        <Field label="Case context" className="sm:col-span-2">
           <Textarea rows={3} maxLength={4000} value={f.description} onChange={(e) => set('description', e.target.value)}
             placeholder={mode === 'task' ? 'Instructions for the employee' : 'What happened so far'} />
         </Field>
-        <Field label={mode === 'task' ? 'Assign to' : 'Escalate to'} required className="sm:col-span-2">
+        <Field label={mode === 'task' ? 'Select junior team member' : 'Select senior team member'} required className="sm:col-span-2">
           <SelectMenu value={f.to} onChange={(v) => set('to', v)} options={options} searchable disabled={people === null || noOne}
             placeholder={people === null ? 'Loading…' : mode === 'task' ? 'Choose an employee' : 'Choose a manager'} aria-label={mode === 'task' ? 'Assign to' : 'Escalate to'} />
         </Field>
@@ -134,7 +148,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, recor
             <option value="Normal">Normal</option><option value="Medium">Medium</option><option value="High">High</option>
           </Select>
         </Field>
-        <Field label="Notes" hint="Optional" className="sm:col-span-2">
+        <Field label={mode === 'task' ? 'Assignment notes' : 'Detailed escalation notes'} hint="Optional" className="sm:col-span-2">
           <Textarea rows={2} maxLength={2000} value={f.notes} onChange={(e) => set('notes', e.target.value)} />
         </Field>
       </div>
@@ -150,16 +164,17 @@ const statusTone: Record<string, 'slate' | 'blue' | 'amber' | 'green' | 'red'> =
 const istDate = (iso: string) => new Date(new Date(iso).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
 /** Tasks and escalations raised from this student (incl. its applications) or application that the user may see. */
-export function RecordTaskHistory({ studentId, applicationId, rev, className }: { studentId?: string | null; applicationId?: string | null; rev?: unknown; className?: string }) {
+export function RecordTaskHistory({ studentId, applicationId, agencyId, linkedinId, clientId, rev, className }: TaskRecordRef & { rev?: unknown; className?: string }) {
   const [rows, setRows] = useState<RecordTaskRow[] | null>(null);
   useEffect(() => {
-    if (!supabase || (!studentId && !applicationId)) { setRows([]); return; }
+    if (!supabase || (!studentId && !applicationId && !agencyId && !linkedinId && !clientId)) { setRows([]); return; }
     let alive = true;
     let q = supabase.from('tasks').select('id,title,category,assignee,status,priority,due,created_at,last_note,application_id').eq('kind', 'assignment').not('category', 'is', null);
-    q = applicationId ? q.eq('application_id', applicationId) : q.eq('student_id', studentId!);
+    q = applicationId ? q.eq('application_id', applicationId) : agencyId ? q.eq('agency_id', agencyId) : linkedinId ? q.eq('linkedin_id', linkedinId)
+      : clientId ? q.eq('client_id', clientId) : q.eq('student_id', studentId!);
     void q.order('created_at', { ascending: false }).limit(50).then(({ data }) => { if (alive) setRows((data ?? []) as RecordTaskRow[]); });
     return () => { alive = false; };
-  }, [studentId, applicationId, rev]);
+  }, [studentId, applicationId, agencyId, linkedinId, clientId, rev]);
   if (!rows?.length) return null;
   const t = companyDate(new Date());
   return (

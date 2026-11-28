@@ -8,7 +8,8 @@ import {
 } from 'lucide-react';
 import { PermanentDeleteDialog, useCanPermanentlyDelete } from '../../components/PermanentDelete';
 import { HISTORICAL_STATUS, RequestHistoricalOnboarding, ReviewHistoricalOnboarding } from './HistoricalOnboarding';
-import { History as HistoryIcon } from 'lucide-react';
+import { History as HistoryIcon, ListChecks } from 'lucide-react';
+import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { useAuth } from '../../auth/AuthProvider';
 import { canManageRegistrations } from '../../auth/roles';
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, DatePicker, EmptyState, Field, FilterSelect, Input, Menu, Modal, PageHeader, SearchInput, Segmented, Select, Table, Textarea, TimePicker } from '../../components/ui';
@@ -52,6 +53,8 @@ export default function AgencyDetail() {
   const canApproveHistorical = canManageRegistrations(realSession);
   const [historical, setHistorical] = useState<'request' | 'review' | null>(null);
   const [reconciling, setReconciling] = useState(false);
+  const [taskOpen, setTaskOpen] = useState(false);
+  const [taskRev, setTaskRev] = useState(0);
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
@@ -161,6 +164,7 @@ export default function AgencyDetail() {
             { label: 'Visited partner', icon: MapPin, onClick: () => setModal({ kind: 'log', log: 'visit' }) },
             { label: 'Change stage', icon: Pencil, onClick: () => setModal({ kind: 'stage' }) },
           ]} />
+          {canRaiseRecordTasks(session) && <Button variant="secondary" icon={ListChecks} onClick={() => setTaskOpen(true)}>Assign / Escalate</Button>}
           <Button icon={Send} disabled={closed} onClick={startProposal}>Send Proposal</Button>
           {canDelete && <Button variant="danger" icon={Trash2} onClick={() => setDeleting(true)}>Delete permanently</Button>}
         </>}
@@ -190,6 +194,8 @@ export default function AgencyDetail() {
           {canApproveHistorical && <Button size="sm" className="ml-2" onClick={() => setReconciling(true)}>Complete Historical Onboarding</Button>}
         </Alert>
       )}
+      {taskOpen && <RecordTaskModal open onClose={() => setTaskOpen(false)} agencyId={a.id} recordLabel={`Agency ${a.reference} · ${agencyName(a)}`} onSaved={() => setTaskRev((n) => n + 1)} />}
+      <RecordTaskHistory agencyId={a.id} rev={taskRev} className="mb-4" />
       {reconciling && <VerifyHistoricalDialog agency={{ id: a.id, name: agencyName(a), reference: a.reference }} onClose={() => setReconciling(false)} onDone={() => void reload()} />}
       {a.partner_id && <Alert tone="success" className="mb-4">Onboarded — linked to the partner in Clients & Branches{manager ? <> · <Link className="underline" to={`../../partners/${a.partner_id}`} relative="path">open partner</Link></> : null}.
         {historicalMous.length > 0 && <> Historical MOU: {historicalMous.map((d, i) => <span key={d.id}>{i ? ', ' : ' '}<button type="button" className="underline" onClick={() => void openAgencyDocument(d.storage_path)}>{d.file_name} (v{d.version})</button></span>)}.</>}

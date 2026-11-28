@@ -6,7 +6,8 @@
 // duplicating it, and keeps the LinkedIn history.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRightLeft, ExternalLink, Linkedin, MessageSquare, MoreHorizontal, Pencil, Plus, Send, StickyNote, Trash2, UserCheck, X } from 'lucide-react';
+import { ArrowRightLeft, ExternalLink, Linkedin, ListChecks, MessageSquare, MoreHorizontal, Pencil, Plus, Send, StickyNote, Trash2, UserCheck, X } from 'lucide-react';
+import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { Alert, Badge, Button, Card, Checkbox, DatePicker, EmptyState, Field, FilterSelect, Input, Menu, Modal, PageHeader, Pagination, SearchInput, Segmented, Select, Table, Textarea, usePaged } from '../../components/ui';
 import { PermanentDeleteDialog, useCanPermanentlyDelete } from '../../components/PermanentDelete';
 import { useToast } from '../../components/feedback';
@@ -162,6 +163,8 @@ function ProspectProfile({ p, staffName, onClose, onEdit, onLog, onConvert, onOp
   const superAdmin = session?.userRole === 'super_admin';
   const [busy, setBusy] = useState(false);
   const [correcting, setCorrecting] = useState(false);
+  const [taskOpen, setTaskOpen] = useState(false);
+  const [taskRev, setTaskRev] = useState(0);
   const [rows, setRows] = useState<LinkedInActivity[] | null>(null);
   const load = useCallback(async () => {
     if (!supabase) return setRows([]);
@@ -194,6 +197,7 @@ function ProspectProfile({ p, staffName, onClose, onEdit, onLog, onConvert, onOp
         <Button variant="ghost" onClick={onClose}>Close</Button>
         {onDelete && <Button variant="danger" icon={Trash2} onClick={onDelete}>Delete permanently</Button>}
         <Button variant="secondary" icon={Pencil} onClick={onEdit}>Edit details</Button>
+        {canRaiseRecordTasks(session) && <Button variant="secondary" icon={ListChecks} onClick={() => setTaskOpen(true)}>Assign / Escalate</Button>}
         {converted && p.agency_id
           ? <Button icon={ExternalLink} onClick={() => onOpenAgency(p.agency_id!)}>Open in Agency List</Button>
           : <Button icon={ArrowRightLeft} onClick={onConvert}>Move to Agency List</Button>}
@@ -257,6 +261,8 @@ function ProspectProfile({ p, staffName, onClose, onEdit, onLog, onConvert, onOp
           )}
         </div>
       </div>
+      <RecordTaskHistory linkedinId={p.id} rev={taskRev} className="mt-4" />
+      {taskOpen && <RecordTaskModal open onClose={() => setTaskOpen(false)} linkedinId={p.id} recordLabel={`LinkedIn ${p.reference} · ${p.name}`} onSaved={() => setTaskRev((n) => n + 1)} />}
     </Modal>
   );
 }

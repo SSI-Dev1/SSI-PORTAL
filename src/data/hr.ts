@@ -364,6 +364,10 @@ export interface Assignment {
   studentId?: string | null;
   applicationId?: string | null;
   escalationReason?: string | null;
+  /** 0067: raised from an Agency, a LinkedIn prospect or a client. */
+  agencyId?: string | null;
+  linkedinId?: string | null;
+  clientId?: string | null;
 }
 export interface TaskEvent { id: string; taskId: string; at: string; actor: string | null; action: string; detail: Record<string, unknown> | null }
 

@@ -20,7 +20,7 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { mailConfig, sendViaBrevo } from '../_shared/credentials.ts';
 import { TOKEN_RE, linkEmail } from '../_shared/registration.ts';
-import { mouEmail, proposalEmail, type ProposalArrangement } from '../_shared/proposal.ts';
+import { historicalWelcomeEmail, mouEmail, proposalEmail, type ProposalArrangement } from '../_shared/proposal.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -128,6 +128,34 @@ Deno.serve(async (req) => {
       await admin.rpc('finish_agency_proposal_send', { p_id: id, p_actor: me, p_ok: sent.ok, p_message_id: sent.ok ? sent.messageId : null, p_detail: sent.ok ? null : sent.detail });
       if (!sent.ok) return json(502, { error: `Not sent: ${sent.detail}. You can try again.`, state: 'delivery_failed' }, origin);
       return json(200, { ok: true, state: 'awaiting_confirmation', email: 'accepted' }, origin);
+    }
+
+    // ---------------------------------------------------------------- signed in: historical onboarding confirmation (0068)
+    // Sent once after a completed historical onboarding (again only with resend: true); the outcome is
+    // recorded with the agency's other emails (status and provider error kept, never discarded).
+    if (action === 'historical_welcome') {
+      const auth = req.headers.get('Authorization') ?? '';
+      if (!auth.startsWith('Bearer ')) throw new Fail(401, 'Sign in again.');
+      const user = createClient(SUPABASE_URL, ANON_KEY, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } });
+      const { data: who } = await user.auth.getUser();
+      const me = who.user?.id;
+      const prospectId = String(body.prospectId ?? '');
+      if (!me || !/^[0-9a-f-]{36}$/.test(prospectId)) throw new Fail(400, 'Unknown request.');
+      const { data: pay } = await user.rpc('historical_welcome_payload', { p_id: prospectId });
+      const p = pay as { email: string | null; company: string; contact: string | null; reference: string } | null;
+      if (!p) throw new Fail(403, 'Complete the historical onboarding first.');
+      const { data: prev } = await admin.from('agency_emails').select('status').eq('prospect_id', prospectId).eq('kind', 'historical_welcome').maybeSingle();
+      if (prev && ['accepted', 'delivered'].includes(prev.status as string) && body.resend !== true) return json(200, { ok: true, already: true }, origin);
+      await limit(`historical_welcome:${me}`, 30, 60);
+      if (!p.email) {
+        await admin.rpc('record_agency_email', { p_prospect: prospectId, p_proposal: null, p_kind: 'historical_welcome', p_status: 'failed', p_message: null, p_detail: 'No email address for this agency', p_actor: me });
+        return json(409, { error: 'This agency has no email address. Add it, then send the confirmation again.' }, origin);
+      }
+      const sent = await sendViaBrevo(MAIL, { email: p.email, name: p.contact ?? p.company },
+        historicalWelcomeEmail({ companyName: p.company, recipientName: p.contact ?? p.company, reference: p.reference, portalUrl: portal() }));
+      await admin.rpc('record_agency_email', { p_prospect: prospectId, p_proposal: null, p_kind: 'historical_welcome', p_status: sent.ok ? 'accepted' : 'failed',
+        p_message: sent.ok ? sent.messageId : null, p_detail: sent.ok ? null : sent.detail, p_actor: me });
+      return json(sent.ok ? 200 : 502, sent.ok ? { ok: true } : { error: `The confirmation email was not sent: ${sent.detail}. You can send it again.` }, origin);
     }
 
     // ---------------------------------------------------------------- signed in: retry an onboarding email

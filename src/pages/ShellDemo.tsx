@@ -12,7 +12,7 @@ import { orderSections } from '../lib/navOrder';
 // "?as=" shows the menu of one department, with that department's live permission set (sample session).
 const AS: Record<string, { role: 'admin' | 'staff'; userRole: string; title: string; permissions: string[]; hasTeam: boolean }> = {
   po: { role: 'admin', userRole: 'admin_staff', title: 'Partnership Officer', hasTeam: false,
-    permissions: ['partners', 'tasks', 'work_reports', 'partner_onboarding', 'agency_outreach', 'partner_accounts', 'partner_create', 'students_view'] },
+    permissions: ['partners', 'tasks', 'work_reports', 'partner_onboarding', 'agency_outreach', 'partner_accounts', 'partner_create'] },
   sirm: { role: 'admin', userRole: 'admin_staff', title: 'Senior International Recruitment Manager', hasTeam: true,
     permissions: ['partners', 'students', 'applications', 'assessments', 'documents', 'catalogue', 'tasks', 'updates', 'reports', 'work_reports', 'hr', 'agency_outreach'] },
   pso: { role: 'staff', userRole: 'support_staff', title: 'Partner Success Officer', hasTeam: true,

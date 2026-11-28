@@ -112,7 +112,7 @@ function Catalogue({ data, lk, caps, partnerName, staffName }: { data: Data; lk:
   const [route, setRoute] = useState('');
   const [provider, setProvider] = useState('');
   const [tier, setTier] = useState('');
-  const [partner, setPartner] = useState('');
+  const [partner, setPartner] = useState(() => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('partner') ?? '');
   const [status, setStatus] = useState('active');
   const [review, setReview] = useState(false);
   const [details, setDetails] = useState<CommissionRecord | null>(null);

@@ -4,6 +4,7 @@ import { ArrowLeft, Building2, CalendarDays, ExternalLink, Globe, ListChecks, Lo
 import { PermanentDeleteDialog } from '../../components/PermanentDelete';
 import { Avatar, Badge, Button, Card, CardHeader, EmptyState, Progress, Table, Tabs } from '../../components/ui';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
+import { commissionCaps } from '../../lib/commissions';
 import { StatusDonut, TrendChart } from '../../components/charts';
 import { ApplicationDetailsModal, StatusBadge, stageProgress } from '../../components/ApplicationDetailsModal';
 import { ChatButton } from '../../components/ApplicationChat';
@@ -107,6 +108,7 @@ export default function PartnerDetail() {
           </div>
           <div className="flex flex-wrap gap-2">
             {canRaiseRecordTasks(realSession) && <Button variant="secondary" icon={ListChecks} onClick={() => setTaskOpen(true)}>Assign / Escalate</Button>}
+            {commissionCaps(realSession).manage && <Button variant="secondary" icon={Percent} onClick={() => navigate(`../../commissions?partner=${p.id}`, { relative: 'path' })}>Configure commission</Button>}
             <Button variant="secondary" icon={Pencil} onClick={() => setEdit(true)}>Edit</Button>
             <Button variant="navy" icon={LogIn} onClick={viewAs}>Preview portal</Button>
           </div>

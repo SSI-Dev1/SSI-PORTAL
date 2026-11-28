@@ -4,6 +4,7 @@
 // manage → agreements, custom commissions, approvals; internal → SSI GLOBAL's own commission and
 // profit; edit → master records, setup and sheet imports.
 import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, BadgePercent, Building2, CheckCircle2, Eye, FileSpreadsheet, Globe2, History, Link2, Lock, Pencil, Plus, Tag, Upload, XCircle } from 'lucide-react';
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, DatePicker, EmptyState, Field, FilterSelect, Input, Modal, PageHeader, Pagination, SearchInput, Segmented, Select, Table, Tabs, Textarea, usePaged } from '../../components/ui';
 import { KPI } from '../../components/hr';
@@ -111,13 +112,26 @@ function Catalogue({ data, lk, caps, partnerName, staffName }: { data: Data; lk:
   const [route, setRoute] = useState('');
   const [provider, setProvider] = useState('');
   const [tier, setTier] = useState('');
-  const [partner, setPartner] = useState('');
+  const [partner, setPartner] = useState(() => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('partner') ?? '');
   const [status, setStatus] = useState('active');
   const [review, setReview] = useState(false);
   const [details, setDetails] = useState<CommissionRecord | null>(null);
   const [tagging, setTagging] = useState<CommissionRecord | null>(null);
   const [custom, setCustom] = useState<{ record: CommissionRecord; partnerId?: string } | null>(null);
   const [editing, setEditing] = useState<Partial<CommissionRecord> | null>(null);
+  // From "Add provider" (Providers): ?new=1&university=<id> opens a new record for that provider and its country.
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [fromProvider, setFromProvider] = useState(false);
+  useEffect(() => {
+    if (params.get('new') !== '1' || !caps.edit || !data.countries.length) return;
+    const u = db.universities.find((x) => x.id === params.get('university'));
+    if (!u) return;
+    const c = data.countries.find((x) => x.name.trim().toLowerCase() === (u.country ?? '').trim().toLowerCase());
+    setEditing({ route: 'direct', status: 'active', universityId: u.id, universityName: u.name, countryId: c?.id });
+    setFromProvider(true);
+    const n = new URLSearchParams(params); n.delete('new'); n.delete('university'); setParams(n, { replace: true });
+  }, [params, setParams, caps.edit, data.countries, db.universities]);
   const tiers = data.tiers.filter((t) => t.active && (!tier || t.id === tier));
   const rows = data.records.filter((r) => (!country || r.countryId === country)
     && matches(q, r.universityName, r.intake ?? '', r.variant ?? '', r.studyLevel ?? '', r.providerLabel ?? '')
@@ -142,7 +156,7 @@ function Catalogue({ data, lk, caps, partnerName, staffName }: { data: Data; lk:
           <FilterSelect label="Status" value={status} onChange={setStatus} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }, { value: '', label: 'All' }]} />
           <Checkbox checked={review} onCheckedChange={setReview} label="Needs review" />
           {filtered && <Button size="sm" variant="ghost" onClick={clear}>Clear filters</Button>}
-          {caps.edit && <Button size="sm" className="ml-auto" icon={Plus} onClick={() => setEditing({ route: 'portal', status: 'active', countryId: country || data.countries[0]?.id })}>New record</Button>}
+          {caps.edit && <Button size="sm" className="ml-auto" icon={Plus} onClick={() => setEditing({ route: 'portal', status: 'active', countryId: country || undefined })}>New record</Button>}
         </div>
         {rows.length === 0 ? <EmptyState icon={BadgePercent} title={data.records.length ? 'No records match' : 'No commission records yet'} description={data.records.length ? undefined : caps.importSheets ? 'Import the commission sheet to start.' : 'An administrator imports the commission sheet.'} /> : (
           <>
@@ -185,7 +199,8 @@ function Catalogue({ data, lk, caps, partnerName, staffName }: { data: Data; lk:
         onCustom={(partnerId) => details && setCustom({ record: details, partnerId })} />
       <TagModal record={tagging} data={data} lk={lk} caps={caps} onClose={() => setTagging(null)} onCustom={() => tagging && (setCustom({ record: tagging }), setTagging(null))} />
       <CustomModal value={custom} data={data} lk={lk} onClose={() => setCustom(null)} />
-      {caps.edit && <RecordEditor value={editing} data={data} lk={lk} caps={caps} onClose={() => setEditing(null)} />}
+      {caps.edit && <RecordEditor value={editing} data={data} lk={lk} caps={caps}
+        onClose={(saved) => { setEditing(null); if (fromProvider) { setFromProvider(false); if (saved) navigate('../providers', { relative: 'path' }); } }} />}
     </>
   );
 }
@@ -339,7 +354,7 @@ function CustomModal({ value, data, lk, onClose }: { value: { record: Commission
   };
   return (
     <Modal open onClose={onClose} title="Custom commission" subtitle={`${r.universityName}${r.route === 'portal' ? ` · ${lk.provider.get(r.providerId ?? '')?.name ?? r.providerLabel}` : ' · Direct'}`}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={busy || !ok} onClick={save}>{busy ? 'Saving…' : 'Save custom commission'}</Button></>}>
+      footer={<><Button variant="secondary" onClick={() => onClose()}>Cancel</Button><Button disabled={busy || !ok} onClick={save}>{busy ? 'Saving…' : 'Save custom commission'}</Button></>}>
       <div className="space-y-4">
         <Alert tone="info">A custom commission applies to this agency only. It replaces their current agreement on this record and never changes the master tier rates.</Alert>
         <Field label="Partner agency" required>
@@ -369,7 +384,7 @@ function CustomModal({ value, data, lk, onClose }: { value: { record: Commission
   );
 }
 
-function RecordEditor({ value, data, lk, caps, onClose }: { value: Partial<CommissionRecord> | null; data: Data; lk: Lk; caps: Caps; onClose: () => void }) {
+function RecordEditor({ value, data, lk, caps, onClose }: { value: Partial<CommissionRecord> | null; data: Data; lk: Lk; caps: Caps; onClose: (saved?: boolean) => void }) {
   const toast = useToast();
   const [r, setR] = useState<Partial<CommissionRecord>>({});
   const [tiers, setTiers] = useState<Record<string, { raw: string; kind: ValueKind; value: string; currency: string; note: string }>>({});
@@ -408,14 +423,14 @@ function RecordEditor({ value, data, lk, caps, onClose }: { value: Partial<Commi
     setBusy(false);
     if (!res.ok) return toast.error('Not saved', res.error);
     toast.success(r.id ? 'Record saved' : 'Record created', r.id ? 'The previous version is kept.' : undefined);
-    onClose();
+    onClose(true);
   };
   const kindSel = (v: ValueKind, on: (k: ValueKind) => void) => (
     <Select value={v} onChange={(e) => on(e.target.value as ValueKind)}><option value="percent">%</option><option value="amount">Amount</option><option value="unclear">Unclear</option></Select>
   );
   return (
     <Modal open onClose={onClose} size="xl" title={r.id ? 'Edit commission record' : 'New commission record'} subtitle="Partner agreements on standard tiers follow these rates. Custom agreements are not changed."
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={busy || !ok} onClick={save}>{busy ? 'Saving…' : 'Save record'}</Button></>}>
+      footer={<><Button variant="secondary" onClick={() => onClose()}>Cancel</Button><Button disabled={busy || !ok} onClick={save}>{busy ? 'Saving…' : 'Save record'}</Button></>}>
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Country" required><Select value={r.countryId ?? ''} onChange={(e) => setR({ ...r, countryId: e.target.value })}><option value="">Choose</option>{data.countries.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>

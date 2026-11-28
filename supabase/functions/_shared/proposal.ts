@@ -98,3 +98,25 @@ export function mouEmail(m: MouMail) {
     `Reference ${m.reference}. This email is not a signed agreement.`, '', 'SSI GLOBAL Partnerships Team'].join('\n');
   return { subject: mouSubject(m.companyName), html, text };
 }
+
+/** Confirmation for an agent onboarded before the CRM, once its historical onboarding is completed (0068).
+ *  No login details: portal access is created separately through the secure account flow. */
+export function historicalWelcomeEmail(m: { companyName: string; recipientName: string; reference: string; portalUrl: string }) {
+  const title = 'Welcome to the SSI GLOBAL partner network';
+  const html = shell(title, `
+<p style="font-size:15px;line-height:1.5">Dear ${escapeHtml(m.recipientName)},</p>
+<p style="font-size:15px;line-height:1.5">We have completed the onboarding of <b>${escapeHtml(m.companyName)}</b> in the new SSI GLOBAL partner system, based on the partnership agreement already in place between us.</p>
+<p style="font-size:14px;line-height:1.5">What happens next:</p>
+<ul style="font-size:14px;line-height:1.6;padding-left:18px">
+<li>Your partnership and its signed agreement are now recorded with SSI GLOBAL — you do not need to register or sign again.</li>
+<li>Your SSI GLOBAL partnership contact will set up your Partner Portal access. You will receive a separate email to create your own password; we never send passwords by email.</li>
+<li>In the Partner Portal you can add students, track applications and see the commission agreed with you.</li>
+</ul>
+<p style="font-size:12px;color:#5b6b73">Reference ${escapeHtml(m.reference)}. If anything here is incorrect, simply reply to this email. Partner Portal: ${escapeHtml(m.portalUrl)}</p>`, 'SSI GLOBAL Partnerships Team');
+  const text = [`Dear ${m.recipientName},`, '', `We have completed the onboarding of ${m.companyName} in the new SSI GLOBAL partner system, based on the partnership agreement already in place between us.`, '',
+    '- Your partnership and its signed agreement are now recorded with SSI GLOBAL — you do not need to register or sign again.',
+    '- Your SSI GLOBAL partnership contact will set up your Partner Portal access. You will receive a separate email to create your own password; we never send passwords by email.',
+    '- In the Partner Portal you can add students, track applications and see the commission agreed with you.', '',
+    `Reference ${m.reference}. If anything here is incorrect, simply reply to this email. Partner Portal: ${m.portalUrl}`, '', 'SSI GLOBAL Partnerships Team'].join('\n');
+  return { subject: `SSI GLOBAL — ${m.companyName} is onboarded as a partner`, html, text };
+}

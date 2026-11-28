@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Building2, CalendarDays, ExternalLink, Globe, LogIn, Mail, MapPin, Pencil, Percent, Phone, Users, X } from 'lucide-react';
+import { ArrowLeft, Building2, CalendarDays, ExternalLink, Globe, ListChecks, LogIn, Mail, MapPin, Pencil, Percent, Phone, Users, X } from 'lucide-react';
 import { PermanentDeleteDialog } from '../../components/PermanentDelete';
 import { Avatar, Badge, Button, Card, CardHeader, EmptyState, Progress, Table, Tabs } from '../../components/ui';
+import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
+import { commissionCaps } from '../../lib/commissions';
 import { StatusDonut, TrendChart } from '../../components/charts';
 import { ApplicationDetailsModal, StatusBadge, stageProgress } from '../../components/ApplicationDetailsModal';
 import { ChatButton } from '../../components/ApplicationChat';
@@ -29,6 +31,8 @@ export default function PartnerDetail() {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>('overview');
   const [edit, setEdit] = useState(false);
+  const [taskOpen, setTaskOpen] = useState(false);
+  const [taskRev, setTaskRev] = useState(0);
   const [openApp, setOpenApp] = useState<string>();
   const statusMap = usePartnerStatus(true);
   const officerNames = useOfficerNames(true);
@@ -103,6 +107,8 @@ export default function PartnerDetail() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            {canRaiseRecordTasks(realSession) && <Button variant="secondary" icon={ListChecks} onClick={() => setTaskOpen(true)}>Assign / Escalate</Button>}
+            {commissionCaps(realSession).manage && <Button variant="secondary" icon={Percent} onClick={() => navigate(`../../commissions?partner=${p.id}`, { relative: 'path' })}>Configure commission</Button>}
             <Button variant="secondary" icon={Pencil} onClick={() => setEdit(true)}>Edit</Button>
             <Button variant="navy" icon={LogIn} onClick={viewAs}>Preview portal</Button>
           </div>
@@ -253,6 +259,8 @@ export default function PartnerDetail() {
 
       <PartnerForm open={edit} onClose={() => setEdit(false)} partner={p} />
       <ApplicationDetailsModal app={apps.find((a) => a.id === openApp)} onClose={() => setOpenApp(undefined)} />
+      {taskOpen && p && <RecordTaskModal open onClose={() => setTaskOpen(false)} clientId={p.id} recordLabel={`Client · ${p.name}`} onSaved={() => setTaskRev((n) => n + 1)} />}
+      {p && <RecordTaskHistory clientId={p.id} rev={taskRev} className="mt-4" />}
     </>
   );
 }

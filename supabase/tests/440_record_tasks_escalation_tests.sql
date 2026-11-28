@@ -87,7 +87,7 @@ select pg_temp.check((select count(*) from public.task_events where task_id = (s
 select pg_temp.trusted();
 select pg_temp.check((select count(*) from public.notifications where user_id = :app2::uuid and title = 'New task: Follow up on pending offer letter') = 1
   and (select count(*) from public.notifications where user_id = :app2::uuid and title = 'Task assigned to you') = 0, 'TEST 14: one notification for the assignee');
-select pg_temp.check((select body not like '%S 1%' and body like 'SSI-%' from public.notifications where user_id = :app2::uuid and title like 'New task:%'), 'notification shows the reference, not student details');
+select pg_temp.check((select body not like '%S 1%' and body like 'Application SSI-%' from public.notifications where user_id = :app2::uuid and title like 'New task:%'), 'notification shows the reference, not student details');
 
 \echo '== TEST 5 / 6 / 7: the assignee sees and completes it; completion credited to them'
 select pg_temp.act_as(:app2);

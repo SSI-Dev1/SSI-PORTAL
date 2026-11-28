@@ -38,6 +38,7 @@ export default function Agencies({ addNew = false }: { addNew?: boolean }) {
   const [bulk, setBulk] = useState<'officer' | 'contact' | 'type' | 'sub' | 'delete' | 'historical' | null>(null);
   const { realSession } = useAuth();
   /** Historical onboarding approval: Super Admin and "Partner registrations" administrators. */
+  const [addingHistorical, setAddingHistorical] = useState(false);
   const canHistorical = canManageRegistrations(realSession);
   /** Permanent deletion of test records: Super Admin only (the server checks again). */
   const canDelete = useCanPermanentlyDelete();
@@ -81,8 +82,10 @@ export default function Agencies({ addNew = false }: { addNew?: boolean }) {
         actions={<>
           {manager && <Button variant="secondary" icon={FileUp} onClick={() => setImporting(true)}>Import from Excel</Button>}
           {manager && <Button variant="secondary" icon={Settings2} onClick={() => setSettings(true)}>Proposal terms & settings</Button>}
+          {canHistorical && <Button variant="secondary" icon={History} onClick={() => setAddingHistorical(true)}>Historical Onboarding</Button>}
           <Button icon={Plus} onClick={() => setAdding(true)}>Add Agency</Button>
         </>} />
+      {addingHistorical && <AddHistoricalAgent onClose={() => setAddingHistorical(false)} onCreated={(id) => { setAddingHistorical(false); navigate(`${id}?historical=1`); }} />}
       {error && <Alert tone="warning" className="mb-4">{error} <Button size="sm" variant="secondary" className="ml-1" onClick={() => void reload()}>Try again</Button></Alert>}
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-line p-4">
@@ -292,6 +295,42 @@ function SettingsModal({ open, onClose }: { open: boolean; onClose: () => void }
         <Field label="After an agency confirms"><span className="flex items-center gap-2 text-sm"><Switch checked={auto} onCheckedChange={setAuto} label="Email the registration form automatically" />{auto ? 'Email the MOU and registration form automatically' : 'An administrator issues the registration link'}</span></Field>
         <Field label="Proposal valid for (days)"><Input type="number" min={1} max={180} value={days} onChange={(e) => setDays(e.target.value)} /></Field>
       </div>
+    </Modal>
+  );
+}
+
+/** Historical Onboarding for an agent onboarded before the CRM that is not in the Agency List yet:
+ *  its core details first (the same agency record is then completed with its executed MOU). */
+function AddHistoricalAgent({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+  const [f, setF] = useState({ company_name: '', contact_name: '', email: '', phone: '', country: '', agency_type: '' });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const ok = f.company_name.trim().length >= 2 && f.contact_name.trim().length >= 2 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email.trim());
+  const save = async () => {
+    if (!ok || busy) return;
+    setBusy(true); setErr('');
+    const r = await rpc<string>('create_historical_agency', { p: { ...f, agency_type: f.agency_type || null } });
+    setBusy(false);
+    if (!r.ok) return setErr(r.error);
+    onCreated(r.data);
+  };
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  return (
+    <Modal open onClose={onClose} title="Historical Onboarding" subtitle="An agent onboarded before the CRM. Next you attach its executed MOU and complete — no proposal or registration."
+      dirty={!!f.company_name.trim()}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button disabled={!ok || busy} loading={busy} onClick={() => void save()}>Continue</Button></>}>
+      <Alert tone="info" className="mb-4">If the agent is already in the Agency List, open it there and use Complete Historical Onboarding instead — no duplicate is created.</Alert>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Company name" required className="sm:col-span-2"><Input value={f.company_name} maxLength={160} onChange={set('company_name')} /></Field>
+        <Field label="Contact person" required><Input value={f.contact_name} maxLength={120} onChange={set('contact_name')} /></Field>
+        <Field label="Email" required><Input type="email" value={f.email} maxLength={200} onChange={set('email')} /></Field>
+        <Field label="Phone"><Input value={f.phone} maxLength={40} onChange={set('phone')} /></Field>
+        <Field label="Country"><Input value={f.country} maxLength={80} onChange={set('country')} /></Field>
+        <Field label="Agency type" className="sm:col-span-2">
+          <Segmented value={f.agency_type} onChange={(v) => setF({ ...f, agency_type: v })} options={[{ value: '', label: 'Not set' }, { value: 'domestic', label: 'Domestic' }, { value: 'international', label: 'International' }]} />
+        </Field>
+      </div>
+      {err && <Alert tone="error" className="mt-4">{err}</Alert>}
     </Modal>
   );
 }

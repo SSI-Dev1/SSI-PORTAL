@@ -322,11 +322,13 @@ function AssignmentHistory({ value, onClose }: { value: Assignment | null; onClo
 /** Link to the Student / Application a task was raised from — only when this user can open that record. */
 function RelatedRecord({ a }: { a: Assignment }) {
   const { db, session } = useStore();
-  if (!a.studentId && !a.applicationId && !a.related) return null;
+  if (!a.studentId && !a.applicationId && !a.agencyId && !a.linkedinId && !a.clientId && !a.related) return null;
   const base = session?.role === 'admin' ? '/admin' : '/staff';
   const app = a.applicationId ? db.applications.find((x) => x.id === a.applicationId) : undefined;
   const student = a.studentId ? db.students.find((x) => x.id === a.studentId) : undefined;
-  const to = app ? `${base}/applications?open=${app.id}` : student ? `${base}/students/${student.id}` : null;
+  const to = app ? `${base}/applications?open=${app.id}` : student ? `${base}/students/${student.id}`
+    : a.agencyId ? `${base}/agencies/${a.agencyId}` : a.linkedinId ? `${base}/agencies/linkedin?p=${a.linkedinId}`
+    : a.clientId ? (session?.role === 'admin' ? `/admin/partners/${a.clientId}` : `${base}/clients/${encodeURIComponent(`p:${a.clientId}`)}`) : null;
   return (
     <p className="mt-1 text-xs text-ink-soft">
       Related: {to ? <Link to={to} className="font-medium text-rust hover:underline">{a.related ?? 'Open record'}</Link> : <span className="font-medium text-heading">{a.related}</span>}

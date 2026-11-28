@@ -156,6 +156,7 @@ export function OnboardingProgress({ agencyId, rev }: { agencyId: string; rev?: 
 // ------------------------------------------------------------------ Complete Historical Onboarding (0065)
 type CompleteResult = { status: 'completed' | 'attached' | 'repeat'; partner_id: string | null; partner_name: string | null; version?: number; from?: string };
 interface AgencyFacts { stage: string; source: string | null; source_status: string | null; historical_status: string | null; partner_id: string | null;
+  company_name: string | null; contact_name: string | null; email: string | null; phone: string | null; country: string | null;
   historical_original_date: string | null; historical_evidence: string | null }
 interface MouDoc { id: string; file_name: string; version: number; uploaded_at: string; storage_path: string }
 const STAGE_LABEL: Record<string, string> = { new_prospect: 'New prospect', contacted: 'Contacted', proposal_sent: 'Proposal sent', mou_sent: 'MOU sent',
@@ -197,6 +198,10 @@ export function VerifyHistoricalDialog({ agency, onClose, onDone }: {
   const [originalDate, setOriginalDate] = useState('');
   const [emailRef, setEmailRef] = useState('');
   const [notes, setNotes] = useState('');
+  // Core company and contact details, reviewed (and corrected if needed) before completing.
+  const [details, setDetails] = useState({ company_name: '', contact_name: '', email: '', phone: '', country: '' });
+  const [welcome, setWelcome] = useState<'sending' | 'sent' | 'failed' | null>(null);
+  const [welcomeErr, setWelcomeErr] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [belongs, setBelongs] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -206,8 +211,12 @@ export function VerifyHistoricalDialog({ agency, onClose, onDone }: {
 
   useEffect(() => {
     if (!supabase) return;
-    void supabase.from('agency_prospects').select('stage,source,source_status,historical_status,partner_id,historical_original_date,historical_evidence')
-      .eq('id', agency.id).maybeSingle().then(({ data }) => setFacts((data ?? null) as AgencyFacts | null));
+    void supabase.from('agency_prospects').select('stage,source,source_status,historical_status,partner_id,historical_original_date,historical_evidence,company_name,contact_name,email,phone,country')
+      .eq('id', agency.id).maybeSingle().then(({ data }) => {
+        const f = (data ?? null) as AgencyFacts | null;
+        setFacts(f);
+        if (f) setDetails({ company_name: f.company_name ?? '', contact_name: f.contact_name ?? '', email: f.email ?? '', phone: f.phone ?? '', country: f.country ?? '' });
+      });
   }, [agency.id]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
@@ -227,9 +236,27 @@ export function VerifyHistoricalDialog({ agency, onClose, onDone }: {
     }
   };
 
+  const sendWelcome = async (resend = false) => {
+    if (!supabase) return;
+    setWelcome('sending'); setWelcomeErr('');
+    const { error } = await supabase.functions.invoke('agency-proposal', { body: { action: 'historical_welcome', prospectId: agency.id, resend } });
+    if (!error) return setWelcome('sent');
+    let msg = 'The confirmation email could not be sent. You can send it again.';
+    try { const b = (await (error as { context?: Response }).context?.json()) as { error?: string } | undefined; if (b?.error) msg = b.error; } catch { /* keep the generic message */ }
+    setWelcome('failed'); setWelcomeErr(msg);
+  };
+
   const complete = async () => {
     if (!file || !confirmed || !belongs || busy || !supabase) return;
     setBusy(true); setErr('');
+    // Corrected core details first (only what changed).
+    if (facts && !already) {
+      const changed = Object.fromEntries(Object.entries(details).filter(([k, v]) => v.trim() && v.trim() !== ((facts as unknown as Record<string, string | null>)[k] ?? '')));
+      if (Object.keys(changed).length) {
+        const u = await rpc('update_historical_agency_details', { p_id: agency.id, p: changed });
+        if (!u.ok) { setBusy(false); return setErr(u.error); }
+      }
+    }
     const path = `${agency.id}/${crypto.randomUUID()}.pdf`;
     const up = await supabase.storage.from(DOC_BUCKET).upload(path, file, { contentType: 'application/pdf', upsert: false });
     if (up.error) { setBusy(false); return setErr('The MOU could not be uploaded. Check the file and try again.'); }
@@ -244,6 +271,7 @@ export function VerifyHistoricalDialog({ agency, onClose, onDone }: {
     }
     setRes(r.data);
     onDone?.();
+    if (r.data.status === 'completed') void sendWelcome();
     toast.success(r.data.status === 'attached' ? 'MOU attached' : 'Historical onboarding completed',
       r.data.status === 'attached' ? `${agency.name} stays onboarded; the MOU is on its record.` : `${agency.name} has been added to Clients & Partnerships. No login or email was created.`);
   };
@@ -256,11 +284,19 @@ export function VerifyHistoricalDialog({ agency, onClose, onDone }: {
           {res.status === 'attached' ? 'The MOU is attached to the existing record. Onboarding was not restarted.' : 'The Agency has been added to Clients and Partnerships.'}
           {res.partner_name ? ` Client record: ${res.partner_name}.` : ''}
         </Alert>
-        <p className="mt-3 text-sm text-ink-soft">Portal access is separate: no partner login, password or email was created.</p>
+        {res.status === 'completed' && (
+          <div className="mt-3 text-sm">
+            {welcome === 'sending' && <p className="text-ink-soft" role="status">Sending the onboarding confirmation email…</p>}
+            {welcome === 'sent' && <p className="text-emerald-700 dark:text-emerald-400">Onboarding confirmation email sent to the agency.</p>}
+            {welcome === 'failed' && <Alert tone="warning">{welcomeErr} <Button size="sm" variant="secondary" className="ml-2" onClick={() => void sendWelcome(true)}>Send again</Button></Alert>}
+          </div>
+        )}
+        <p className="mt-3 text-sm text-ink-soft">Portal access is separate: create it from Clients & Partnerships (no password is ever emailed).</p>
       </Modal>
     );
   }
-  const canSubmit = !!file && confirmed && belongs && !busy;
+  const detailsOk = already || !facts || (details.company_name.trim().length >= 2 && details.contact_name.trim().length >= 2 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(details.email.trim()));
+  const canSubmit = !!file && confirmed && belongs && detailsOk && !busy;
   return (
     <Modal open onClose={onClose} title={already ? 'Attach historical MOU' : 'Complete Historical Onboarding'} subtitle={`${agency.name} · ${agency.reference}`}
       dirty={!!file || !!notes.trim()}
@@ -277,6 +313,17 @@ export function VerifyHistoricalDialog({ agency, onClose, onDone }: {
       </dl>
 
       <div className="mt-5 space-y-4">
+        {!already && facts && (
+          <div className="grid gap-3 rounded-xl border border-line p-3 sm:grid-cols-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-ink-mute sm:col-span-2">Core company and contact details — correct anything that is wrong</p>
+            {([['company_name', 'Company name'], ['contact_name', 'Contact person'], ['email', 'Email'], ['phone', 'Phone'], ['country', 'Country']] as const).map(([k, label]) => (
+              <Field key={k} label={label} required={k !== 'phone' && k !== 'country'}>
+                <input value={details[k]} maxLength={k === 'company_name' ? 160 : 120} onChange={(e) => setDetails({ ...details, [k]: e.target.value })}
+                  type={k === 'email' ? 'email' : 'text'} className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink dark:bg-canvas/50" />
+              </Field>
+            ))}
+          </div>
+        )}
         <Field label="Attach Existing MOU or Partnership Agreement" required hint={fileErr || 'PDF up to 10 MB — the signed copy exchanged by email. It is stored privately and not changed.'}>
           <input type="file" accept="application/pdf,.pdf" aria-label="Attach Existing MOU or Partnership Agreement" onChange={(e) => void pick(e.target.files?.[0])}
             className="block w-full text-sm text-ink file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-rust hover:file:bg-brand-100 dark:file:bg-brand-500/10" />

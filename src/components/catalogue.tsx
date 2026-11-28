@@ -20,7 +20,8 @@ import {
   Upload,
   Wallet,
 } from 'lucide-react';
-import { Alert, Badge, Button, Field, Input, Modal, Select, Switch, Tabs } from './ui';
+import { Alert, Badge, Button, Field, Input, Modal, Select, SelectMenu, Switch, Tabs } from './ui';
+import { COUNTRIES } from '../data/seed';
 import { useConfirm, useToast } from './feedback';
 import { useStore, type ImportSummary } from '../store/store';
 import { supabase } from '../auth/auth';
@@ -664,10 +665,17 @@ export function CatalogueImportDialog({ open, onClose }: { open: boolean; onClos
 }
 
 /** University edit form (Admin). */
-export function UniversityForm({ open, university, onClose }: { open: boolean; university?: University; onClose: () => void }) {
-  const { actions } = useStore();
+export function UniversityForm({ open, university, onClose, onCreated }: { open: boolean; university?: University; onClose: () => void; onCreated?: (id: string) => void }) {
+  const { actions, db } = useStore();
+  // Country: chosen from the countries already used by providers and commission records (no default).
+  const [commissionCountries, setCommissionCountries] = useState<string[]>([]);
+  useEffect(() => {
+    if (!open || !supabase) return;
+    void supabase.from('commission_countries').select('name').eq('active', true).then(({ data }) => setCommissionCountries(((data ?? []) as { name: string }[]).map((c) => c.name)));
+  }, [open]);
+  const countryOptions = [...new Set([...commissionCountries, ...db.universities.map((x) => x.country), ...COUNTRIES].filter(Boolean))].sort().map((c) => ({ value: c, label: c }));
   const toast = useToast();
-  const empty = { name: '', country: 'United Kingdom', city: '', website: '', type: 'Public' as University['type'], ranking: 0, partnerSince: String(new Date().getFullYear()), casDeposit: '', paymentPlan: '', moi: '', notes: '', rankingDetails: '', state: '', active: true };
+  const empty = { name: '', country: '', city: '', website: '', type: 'Public' as University['type'], ranking: 0, partnerSince: String(new Date().getFullYear()), casDeposit: '', paymentPlan: '', moi: '', notes: '', rankingDetails: '', state: '', active: true };
   const [d, setD] = useState(empty);
   useEffect(() => {
     if (!open) return;
@@ -677,24 +685,33 @@ export function UniversityForm({ open, university, onClose }: { open: boolean; u
         : empty,
     );
   }, [open, university]);
-  const save = () => {
-    if (d.name.trim().length < 3 || !d.country.trim()) return toast.error('Name and country are required');
+  const save = async () => {
+    if (d.name.trim().length < 3) return toast.error('Enter the provider name');
+    if (!d.country.trim()) return toast.error('Select the country');
     const patch = {
       name: d.name.trim(), country: d.country.trim(), city: d.city.trim(), website: d.website.trim(), type: d.type, ranking: Number(d.ranking) || 0,
       partnerSince: d.partnerSince, casDeposit: d.casDeposit.trim() || null, paymentPlan: d.paymentPlan.trim() || null,
       moiAccepted: d.moi.split('\n').map((x) => x.trim()).filter(Boolean), notes: d.notes.trim() || null, rankingDetails: d.rankingDetails.trim() || null, state: d.state.trim() || null, active: d.active,
     };
-    if (university) actions.updateUniversity(university.id, patch);
-    else actions.addUniversity(patch);
-    toast.success(university ? 'Provider updated' : 'Provider added', patch.name);
+    if (university) {
+      actions.updateUniversity(university.id, patch);
+      toast.success('Provider updated', patch.name);
+      return onClose();
+    }
+    const id = await actions.addUniversity(patch);
+    if (!id) return;   // the store already showed why
+    toast.success('Provider added', patch.name);
     onClose();
+    onCreated?.(id);
   };
   const s = <K extends keyof typeof d>(k: K) => (e: { target: { value: string } }) => setD({ ...d, [k]: e.target.value });
   return (
-    <Modal open={open} onClose={onClose} size="lg" title={university ? 'Edit provider' : 'Add provider'} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={save}>{university ? 'Save changes' : 'Add provider'}</Button></>}>
+    <Modal open={open} onClose={onClose} size="lg" title={university ? 'Edit provider' : 'Add provider'} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!d.country || d.name.trim().length < 3} onClick={() => void save()}>{university ? 'Save changes' : 'Save and configure commission'}</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="University name" required className="sm:col-span-2"><Input value={d.name} onChange={s('name')} autoFocus /></Field>
-        <Field label="Country" required><Input value={d.country} onChange={s('country')} /></Field>
+        <Field label="Country" required>
+          <SelectMenu value={d.country} onChange={(v) => setD({ ...d, country: v })} options={countryOptions} searchable placeholder="Select country" aria-label="Country" />
+        </Field>
         <Field label="City / location"><Input icon={MapPin} value={d.city} onChange={s('city')} /></Field>
         <Field label="Province / state"><Input value={d.state} onChange={s('state')} /></Field>
         <Field label="Website"><Input value={d.website} onChange={s('website')} /></Field>

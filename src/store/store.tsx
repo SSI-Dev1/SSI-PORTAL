@@ -392,7 +392,8 @@ function useStoreValue() {
   const insert = async <K extends TableKey>(key: K, local: DB[K][number], row: Row, failMsg?: string) => {
     upsertLocal(key, local);
     const res = await sb().from(TABLES[key]).insert(row).select(key === 'partners' ? PARTNER_COLUMNS : '*').single();
-    if (await commit(Promise.resolve(res), failMsg)) upsertLocal(key, fromRow<DB[K][number]>(res.data as unknown as Row));
+    if (await commit(Promise.resolve(res), failMsg)) { upsertLocal(key, fromRow<DB[K][number]>(res.data as unknown as Row)); return true; }
+    return false;
   };
   const update = async <K extends TableKey>(key: K, id: ID, patch: Partial<DB[K][number]>, failMsg?: string) => {
     // Optimistic concurrency: only apply if nobody changed the row since we loaded it.
@@ -651,9 +652,10 @@ function useStoreValue() {
     },
 
     // ---------- catalogue (staff only on the server)
-    addUniversity(u: Without<University, 'id'>) {
+    /** Resolves to the new provider's id once the database saved it (null if refused). */
+    async addUniversity(u: Without<University, 'id'>) {
       const id = newId();
-      void insert('universities', { ...u, id }, toRow({ ...u, id }));
+      return (await insert('universities', { ...u, id }, toRow({ ...u, id }))) ? id : null;
     },
     removeUniversity(id: ID) {
       void remove('universities', id).then((ok) => ok && setDb((d) => ({ ...d, courses: d.courses.filter((c) => c.universityId !== id) })));

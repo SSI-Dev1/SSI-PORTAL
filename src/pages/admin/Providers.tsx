@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Ban, BookOpen, ExternalLink, FileSpreadsheet, Landmark, MapPin, Pencil, Plus, Power, Trophy } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, EmptyState, FilterSelect, PageHeader, SearchInput } from '../../components/ui';
@@ -7,6 +7,8 @@ import { CatalogueImportDialog, UniversityForm } from '../../components/catalogu
 import { useScoped, useStore } from '../../store/store';
 import type { University } from '../../data/types';
 import { countryFlag, matches } from '../../lib/utils';
+import { commissionCaps } from '../../lib/commissions';
+import { supabase } from '../../auth/auth';
 
 export default function Providers() {
   const { db, actions, session } = useStore();
@@ -21,6 +23,19 @@ export default function Providers() {
   const [open, setOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [blackQ, setBlackQ] = useState('');
+  // Providers without any commission record (shown to commission users as "Commission pending").
+  const caps = commissionCaps(session);
+  const [withCommission, setWithCommission] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (!caps.view || !supabase) return;
+    void supabase.from('commission_records').select('university_id').not('university_id', 'is', null).limit(10000)
+      .then(({ data }) => setWithCommission(new Set(((data ?? []) as { university_id: string }[]).map((r) => r.university_id))));
+  }, [caps.view, db.universities.length]);
+  // New provider → straight on to its commission configuration (Commissions editors), else marked pending.
+  const afterCreate = (id: string) => {
+    if (caps.edit) navigate(`${base}/commissions?new=1&university=${id}`);
+    else toast.info('Commission configuration pending', 'A commission editor configures it in Commission Management.');
+  };
 
   const countries = [...new Set(db.universities.map((u) => u.country))].sort();
   const rows = useMemo(
@@ -80,6 +95,7 @@ export default function Providers() {
                 </div>
                 <div className="mt-4 flex flex-wrap gap-1.5">
                   {u.active === false && <Badge tone="red">Inactive</Badge>}
+                  {withCommission && !withCommission.has(u.id) && <Badge tone="amber">Commission pending</Badge>}
                   {u.ranking > 0 && <Badge tone="orange"><Trophy className="h-3 w-3" /> QS #{u.ranking}</Badge>}
                   {u.type && <Badge tone="slate">{u.type}</Badge>}
                   {u.partnerSince && <Badge tone="navy">Partner since {u.partnerSince}</Badge>}
@@ -116,7 +132,7 @@ export default function Providers() {
           </ul>
         </Card>
       )}
-      {canManage && <UniversityForm open={open} university={editing} onClose={() => setOpen(false)} />}
+      {canManage && <UniversityForm open={open} university={editing} onClose={() => setOpen(false)} onCreated={afterCreate} />}
       {canManage && <CatalogueImportDialog open={importOpen} onClose={() => setImportOpen(false)} />}
     </>
   );

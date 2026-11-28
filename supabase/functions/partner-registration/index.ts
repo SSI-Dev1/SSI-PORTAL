@@ -14,7 +14,7 @@
 // EMAIL_FROM_NAME, PORTAL_PUBLIC_URL.
 import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { mailConfig, sendViaBrevo } from '../_shared/credentials.ts';
-import { FILE_FIELDS, FORM_VERSION, fieldByKey, formProblems, sanitizeAnswers, type Answers } from '../_shared/partnerRegistrationForm.ts';
+import { FILE_FIELDS, FORM_VERSION, REQUIRED_FILES, fieldByKey, formProblems, sanitizeAnswers, type Answers } from '../_shared/partnerRegistrationForm.ts';
 import { TOKEN_RE, codeEmail, linkEmail, safeFileName, sha256Hex, sixDigitCode, sniffFile } from '../_shared/registration.ts';
 import { AgreementFail, deliveryDownload, ensureAgreement, publicAgreementAction, staffAgreementAction } from './agreements.ts';
 
@@ -191,8 +191,12 @@ Deno.serve(async (req) => {
     // submit
     if (body.website_url) throw new Fail(400, 'The form could not be submitted.'); // honeypot field, invisible to people
     const answers = sanitizeAnswers(body.answers);
-    answers.company_name = String(state.company_name); // the link's company cannot be changed
+    // The pre-filled company name may be corrected by the applicant (the registration keeps its link).
+    if (!answers.company_name) answers.company_name = String(state.company_name);
     const problems = formProblems(answers);
+    // Required documents (Incorporation Certificate) must be uploaded and attached.
+    const files = (state.files as Record<string, unknown> | null) ?? {};
+    for (const k of REQUIRED_FILES) if (!files[k]) problems[k] = 'Upload this document';
     if (Object.keys(problems).length) return json(422, { error: 'Some answers need attention.', problems }, origin);
     const mailOn = !!(MAIL.apiKey && MAIL.fromAddress);
     const verified = String(state.verified_email ?? '');
@@ -206,7 +210,7 @@ Deno.serve(async (req) => {
     if (regRow) {
       const ag = await ensureAgreement(admin, regRow, answers);
       if (ag.required && 'agreement' in ag && ag.agreement && ag.status !== 'partner_signed') {
-        return json(422, { error: 'Upload the signed Partnership Agreement before submitting.', problems: { signed_agreement: 'Upload the signed agreement' } }, origin);
+        return json(422, { error: 'Sign the MOU (upload the authorised signature) before submitting.', problems: { signed_agreement: 'Sign the MOU' } }, origin);
       }
     }
     const { data, error } = await admin.rpc('submit_partner_registration', { p_token: token, p_answers: answers, p_form_version: FORM_VERSION, p_idempotency: idem });

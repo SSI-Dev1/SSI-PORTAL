@@ -119,6 +119,7 @@ export default function PartnerRegistration() {
     for (const f of stepFields(i)) {
       const p = fieldProblem(f, answers);
       if (p) out[f.key] = p;
+      if (f.type === 'file' && f.required && !files[f.key]) out[f.key] = 'Upload this document';
     }
     if (FORM_SECTIONS[i]?.id === 'login' && open?.emailVerification && verified !== String(answers.registered_email ?? '').trim().toLowerCase()) {
       out.registered_email = out.registered_email || 'Confirm this email address with the code';
@@ -261,7 +262,8 @@ export default function PartnerRegistration() {
           )}
           <div className="rounded-2xl border border-line bg-surface p-5 shadow-card sm:p-7">
             {isAgreement ? (
-              <AgreementStep token={token} onState={(ok, signed) => { setAgreementOk(ok); setAgreementSigned(signed); }} />
+              <AgreementStep token={token} signer={{ name: String(answers.acceptance_full_name ?? ''), designation: String(answers.acceptance_designation ?? '') }}
+                onState={(ok, signed) => { setAgreementOk(ok); setAgreementSigned(signed); }} />
             ) : !isReview ? (
               <>
                 <div className="mb-5 flex items-start gap-3">
@@ -335,10 +337,10 @@ function FieldInput({ f, value, error, flagged, onChange, onBlur, file, token, o
           </Select>
         ) : (
           <Input value={s} readOnly={f.locked} disabled={f.locked} maxLength={f.max ?? (f.type === 'tel' ? 20 : 200)} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} invalid={!!error}
-            type={f.type === 'email' ? 'email' : f.type === 'tel' ? 'tel' : f.type === 'url' ? 'url' : 'text'}
-            inputMode={f.type === 'year' || f.type === 'count' ? 'numeric' : f.type === 'tel' ? 'tel' : undefined}
-            autoComplete={f.type === 'email' ? 'email' : f.type === 'tel' ? 'tel' : undefined}
-            placeholder={f.type === 'tel' ? '+91 98765 43210' : f.type === 'year' ? 'e.g. 2015' : f.type === 'url' ? 'www.example.com' : undefined} />
+            type={f.type === 'email' ? 'email' : f.type === 'tel' || f.type === 'phone' || f.type === 'dialcode' ? 'tel' : f.type === 'url' ? 'url' : 'text'}
+            inputMode={f.type === 'year' || f.type === 'count' || f.type === 'phone' ? 'numeric' : f.type === 'tel' || f.type === 'dialcode' ? 'tel' : undefined}
+            autoComplete={f.type === 'email' ? 'email' : f.type === 'tel' ? 'tel' : f.type === 'dialcode' ? 'tel-country-code' : f.type === 'phone' ? 'tel-national' : f.type === 'postcode' ? 'postal-code' : undefined}
+            placeholder={f.type === 'year' ? 'e.g. 2015' : f.type === 'url' ? 'www.example.com' : undefined} />
         )}
     </Field>
   );
@@ -465,7 +467,7 @@ const REASON_LABEL: Record<string, string> = {
   representative: 'Incorrect authorised representative', wrong_version: 'Wrong document version', other: 'Other',
 };
 
-function AgreementStep({ token, onState }: { token: string; onState: (canSubmit: boolean, signed: boolean) => void }) {
+function AgreementStep({ token, signer, onState }: { token: string; signer: { name: string; designation: string }; onState: (canSubmit: boolean, signed: boolean) => void }) {
   const [info, setInfo] = useState<AgreementInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<'upload' | 'remove' | null>(null);
@@ -483,22 +485,32 @@ function AgreementStep({ token, onState }: { token: string; onState: (canSubmit:
   }, [token]);
   useEffect(() => { void load(); }, [load]);
 
-  const upload = async (picked: File) => {
-    setErr(null); setWarn(null);
-    if (!/\.pdf$/i.test(picked.name) && picked.type !== 'application/pdf') return setErr('Upload the signed agreement as a PDF file.');
-    if (picked.size > 10 * 1024 * 1024) return setErr('The file is too large (max 10 MB). Scan at a lower resolution and try again.');
-    if (!supabase) return;
-    setBusy('upload'); setProgress(10);
-    const u = await call<{ path: string; uploadToken: string }>({ action: 'agreement_upload_url', token, size: picked.size });
+  // Online signing: the representative's signature image (PNG / JPG), previewed before signing.
+  const [sig, setSig] = useState<File | null>(null);
+  const [sigUrl, setSigUrl] = useState<string | null>(null);
+  const [mine, setMine] = useState(false);
+  useEffect(() => () => { if (sigUrl) URL.revokeObjectURL(sigUrl); }, [sigUrl]);
+  const pickSignature = (f: File | undefined) => {
+    setErr(null);
+    if (!f) return;
+    if (!/^image\/(png|jpeg)$/.test(f.type)) return setErr('Upload the signature as a PNG or JPG image.');
+    if (f.size > 2 * 1024 * 1024) return setErr('The signature image is too large (max 2 MB).');
+    if (sigUrl) URL.revokeObjectURL(sigUrl);
+    setSig(f); setSigUrl(URL.createObjectURL(f)); setMine(false);
+  };
+  const signOnline = async () => {
+    if (!sig || !mine || !supabase) return;
+    setErr(null); setWarn(null); setBusy('upload'); setProgress(15);
+    const u = await call<{ path: string; uploadToken: string }>({ action: 'signature_upload_url', token, size: sig.size });
     if (!u.ok) { setBusy(null); return setErr(u.error); }
-    setProgress(40);
-    const up = await supabase.storage.from('partner-registration-files').uploadToSignedUrl(u.data.path, u.data.uploadToken, picked, { contentType: 'application/pdf' });
+    setProgress(45);
+    const up = await supabase.storage.from('partner-registration-files').uploadToSignedUrl(u.data.path, u.data.uploadToken, sig, { contentType: sig.type });
     if (up.error) { setBusy(null); return setErr('The upload failed. Please try again.'); }
     setProgress(75);
-    const a = await call<{ ok: boolean; pagesWarning?: string | null }>({ action: 'attach_agreement', token, path: u.data.path, name: picked.name });
+    const a = await call<{ ok: boolean }>({ action: 'sign_agreement', token, path: u.data.path, legalName: signer.name, designation: signer.designation });
     setProgress(100); setBusy(null);
     if (!a.ok) return setErr(a.error);
-    if (a.data.pagesWarning) setWarn(a.data.pagesWarning);
+    setSig(null); setSigUrl(null); setMine(false);
     await load();
   };
   const remove = async () => {
@@ -514,7 +526,7 @@ function AgreementStep({ token, onState }: { token: string; onState: (canSubmit:
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-rust dark:bg-brand-500/10"><FileSignature className="h-5 w-5" /></span>
       <div>
         <h2 className="font-display text-lg font-semibold text-heading">Review Document</h2>
-        <p className="mt-0.5 text-sm text-ink-soft">Please carefully review the SSI GLOBAL Partnership Agreement, download the document, sign it through your authorized representative, and upload the signed copy to complete your registration submission.</p>
+        <p className="mt-0.5 text-sm text-ink-soft">MOU and Declaration: review the complete Memorandum of Understanding — it is filled in from the details you entered in Sections 1–5 and updates when you change them — then sign it with your authorised representative's signature to submit.</p>
       </div>
     </div>
   );
@@ -554,34 +566,38 @@ function AgreementStep({ token, onState }: { token: string; onState: (canSubmit:
           <a href={a.previewUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold text-heading hover:bg-canvas"><ExternalLink className="h-4 w-4" />Open full agreement</a>
         </div>
       </div>
-      <ol className="mt-4 list-decimal space-y-1 pl-5 text-sm text-ink-soft">
-        <li>Download and read the complete agreement, including Annexure A.</li>
-        <li>Have your authorised representative sign it (and apply the company seal if required).</li>
-        <li>Scan or save the signed agreement as a PDF and upload it below.</li>
-      </ol>
-      <div className="mt-5">
-        <div className="mb-1.5 text-sm font-medium text-heading">Upload Signed Partnership Agreement</div>
-        <p className="mb-2 text-xs text-ink-mute">Please upload the agreement after it has been signed by your authorized company representative. PDF only, up to 10 MB.</p>
+      <div className="mt-5 rounded-xl border border-line p-4">
+        <div className="mb-1 text-sm font-semibold text-heading">Declaration and signature</div>
+        <dl className="mb-3 grid gap-2 text-sm sm:grid-cols-2">
+          <div><dt className="text-xs text-ink-mute">Legal Name</dt><dd className="font-medium text-heading">{signer.name || <span className="text-red-600">Missing — add it in the Declaration</span>}</dd></div>
+          <div><dt className="text-xs text-ink-mute">Designation</dt><dd className="font-medium text-heading">{signer.designation || <span className="text-red-600">Missing — add it in the Declaration</span>}</dd></div>
+        </dl>
         {info.signed ? (
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-400 bg-emerald-50/50 px-4 py-3 text-sm dark:bg-emerald-500/10">
             <FileCheck2 className="h-5 w-5 shrink-0 text-emerald-600" />
-            <div className="min-w-0 flex-1"><div className="truncate font-medium text-heading">{info.signed.name}</div>
-              <div className="text-xs text-ink-mute">{info.signed.pages} pages · {Math.max(1, Math.round(info.signed.size / 1024))} KB · uploaded {new Date(info.signed.uploadedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</div></div>
-            <a href={info.signed.previewUrl} target="_blank" rel="noreferrer noopener" className="text-xs font-semibold text-rust hover:underline">View</a>
-            <label className="cursor-pointer text-xs font-semibold text-rust hover:underline">Replace<input type="file" accept="application/pdf,.pdf" className="sr-only" disabled={!!busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }} /></label>
-            <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:underline" disabled={!!busy} onClick={() => void remove()}><Trash2 className="h-3.5 w-3.5" />Remove</button>
+            <div className="min-w-0 flex-1"><div className="font-medium text-heading">MOU signed</div>
+              <div className="text-xs text-ink-mute">Signed {new Date(info.signed.uploadedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })} — SSI GLOBAL countersigns after review.</div></div>
+            <a href={info.signed.previewUrl} target="_blank" rel="noreferrer noopener" className="text-xs font-semibold text-rust hover:underline">View signed MOU</a>
+            <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:underline" disabled={!!busy} onClick={() => void remove()}><Trash2 className="h-3.5 w-3.5" />Withdraw signature</button>
           </div>
         ) : (
-          <label className={cn('flex cursor-pointer items-center gap-3 rounded-xl border border-dashed bg-canvas px-4 py-4 text-sm transition focus-within:ring-2 focus-within:ring-brand-300', 'border-line hover:border-brand-300')}>
-            {busy ? <Loader2 className="h-5 w-5 shrink-0 animate-spin text-rust" /> : <Upload className="h-5 w-5 shrink-0 text-rust" />}
-            <span className="min-w-0 flex-1 text-ink-soft">{busy === 'upload' ? `Uploading… ${progress}%` : 'Select the signed PDF…'}</span>
-            <input type="file" accept="application/pdf,.pdf" className="sr-only" disabled={!!busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }} />
-          </label>
+          <>
+            <div className="mb-1.5 text-sm font-medium text-heading">Upload Signature <span className="text-red-600">*</span></div>
+            <p className="mb-2 text-xs text-ink-mute">An image of the authorised representative's signature (PNG or JPG, up to 2 MB). It is placed on the signature line of the MOU; the MOU text is not changed.</p>
+            <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-line bg-canvas px-4 py-4 text-sm hover:border-brand-300 focus-within:ring-2 focus-within:ring-brand-300">
+              {busy ? <Loader2 className="h-5 w-5 shrink-0 animate-spin text-rust" /> : <Upload className="h-5 w-5 shrink-0 text-rust" />}
+              <span className="min-w-0 flex-1 text-ink-soft">{busy === 'upload' ? `Signing… ${progress}%` : sig ? `${sig.name} — choose another to replace` : 'Select the signature image…'}</span>
+              <input type="file" accept="image/png,image/jpeg" className="sr-only" disabled={!!busy} onChange={(e) => { pickSignature(e.target.files?.[0]); e.target.value = ''; }} />
+            </label>
+            {sigUrl && <img src={sigUrl} alt="Signature preview" className="mt-3 max-h-24 rounded-lg border border-line bg-white p-2" />}
+            {sig && <div className="mt-3"><Checkbox checked={mine} onCheckedChange={setMine} label={`I, ${signer.name || 'the representative named above'}, am authorised to sign for the company and this is my signature.`} /></div>}
+            <Button className="mt-3" icon={PenLine} disabled={!sig || !mine || !signer.name || !signer.designation || !!busy} loading={busy === 'upload'} onClick={() => void signOnline()}>Sign MOU</Button>
+            {busy === 'upload' && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line"><div className="h-full bg-gradient-to-r from-brand to-rust transition-all" style={{ width: `${progress}%` }} /></div>}
+          </>
         )}
-        {busy === 'upload' && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line"><div className="h-full bg-gradient-to-r from-brand to-rust transition-all" style={{ width: `${progress}%` }} /></div>}
         {warn && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{warn}</p>}
         {err && <p className="mt-2 text-xs text-red-600">{err}</p>}
-        {!info.signed && <p className="mt-2 text-xs text-ink-mute">The signed agreement is required to submit your registration.</p>}
+        {!info.signed && <p className="mt-2 text-xs text-ink-mute">The Legal Name, Designation and signature are required before you can submit.</p>}
       </div>
     </>
   );

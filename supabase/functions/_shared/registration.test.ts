@@ -1,14 +1,14 @@
 // deno test supabase/functions/_shared/registration.test.ts
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { ALL_FIELDS, FORM_SECTIONS, formProblems, sanitizeAnswers } from './partnerRegistrationForm.ts';
+import { ALL_FIELDS, FORM_SECTIONS, REQUIRED_FILES, formProblems, sanitizeAnswers } from './partnerRegistrationForm.ts';
 import { codeEmail, linkEmail, safeFileName, sixDigitCode, sniffFile, TOKEN_RE } from './registration.ts';
 
 const complete = {
-  year_established: '2015', country: 'India', state: 'Kerala', city: 'Kochi', office_address: '12 MG Road', company_email: 'info@agency.test', contact_number: '+91 98765 43210',
+  year_established: '2015', country: 'India', state: 'Kerala', city: 'Kochi', office_address: '12 MG Road', postal_code: '682001', company_email: 'info@agency.test', contact_country_code: '+91', contact_number: '98765 43210',
   contact_full_name: 'Asha N', contact_designation: 'Director', contact_email: 'asha@agency.test', contact_mobile: '+91 98765 43211',
   organisation_type: 'Recruitment Agency', primary_markets: 'India', countries_promoting: 'UK', countries_interested: 'Canada', registered_email: 'asha@agency.test',
   decl_accurate: true, decl_terms: true, decl_guidelines: true, decl_consent: true, decl_authorised: true, decl_review: true,
-  acceptance_full_name: 'Asha N', acceptance_designation: 'Director', acceptance_signature: 'asha n',
+  acceptance_full_name: 'Asha N', acceptance_designation: 'Director',
 };
 
 Deno.test('every screenshot section is present, in order', () => {
@@ -21,16 +21,19 @@ Deno.test('a complete form has no problems', () => {
   assertEquals(formProblems({ ...complete, company_name: 'Agency' }), {});
 });
 
-Deno.test('required fields, formats, Other and signature', () => {
+Deno.test('required fields and formats: post code, country code and phone number apart', () => {
   const p = formProblems({ ...complete, company_name: 'Agency', year_established: '1800', company_email: 'nope', contact_number: 'abc', decl_terms: false,
-    organisation_type: 'Other', acceptance_signature: 'Someone Else' });
-  assertEquals(Object.keys(p).sort(), ['acceptance_signature', 'company_email', 'contact_number', 'decl_terms', 'organisation_type_other', 'year_established']);
+    organisation_type: 'Other', postal_code: '', contact_country_code: '91' });
+  assertEquals(Object.keys(p).sort(), ['company_email', 'contact_country_code', 'contact_number', 'decl_terms', 'organisation_type_other', 'postal_code', 'year_established']);
+  assertEquals(formProblems({ ...complete, company_name: 'A', postal_code: '!!' }).postal_code?.startsWith('Enter a valid post code'), true);
+  assertEquals(formProblems({ ...complete, company_name: 'A', contact_number: '+91 98765 43210' }).contact_number?.includes('without the country code'), true);
+  assertEquals(REQUIRED_FILES, ['doc_registration_certificate'], 'the Incorporation Certificate is required');
   assert(!formProblems({ ...complete, company_name: 'A', website: '' }).website, 'optional fields may be empty');
 });
 
-Deno.test('the server keeps only known fields and never the locked company name', () => {
-  const s = sanitizeAnswers({ ...complete, company_name: 'Someone Else Ltd', is_admin: true, contact_full_name: '  Asha  ', company_logo: 'x' });
-  assertEquals(s.company_name, undefined);
+Deno.test('the server keeps only known fields; the pre-filled company name is editable', () => {
+  const s = sanitizeAnswers({ ...complete, company_name: 'Corrected Name Ltd', is_admin: true, contact_full_name: '  Asha  ', company_logo: 'x' });
+  assertEquals(s.company_name, 'Corrected Name Ltd');
   assertEquals((s as Record<string, unknown>).is_admin, undefined);
   assertEquals(s.company_logo, undefined, 'files are attached by the server, not typed');
   assertEquals(s.contact_full_name, 'Asha');
@@ -49,5 +52,5 @@ Deno.test('codes, tokens and emails', () => {
   assert(TOKEN_RE.test('a'.repeat(64)) && !TOKEN_RE.test('a'.repeat(63)) && !TOKEN_RE.test('A'.repeat(64)));
   assert(codeEmail('Agency <b>', '123456').html.includes('Agency &lt;b&gt;'));
   const m = linkEmail('changes', 'Agency', 'https://portal.ssiglobal.uk/#/partner-registration/abc', '1 Dec 2026', { reason: 'Address <missing>', fields: ['City'] });
-  assert(m.html.includes('Address &lt;missing&gt;') && m.text.includes('Partnership Agreement (MOU)') && m.text.includes('upload the signed PDF') && m.text.includes('does not give portal access'));
+  assert(m.html.includes('Address &lt;missing&gt;') && m.text.includes('Partnership Agreement (MOU)') && m.text.includes('sign it online') && m.text.includes('does not give portal access'));
 });

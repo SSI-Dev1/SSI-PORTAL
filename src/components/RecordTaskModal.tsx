@@ -26,8 +26,10 @@ const refArgs = (r: TaskRecordRef) => ({
   p_agency: r.agencyId ?? null, p_linkedin: r.linkedinId ?? null, p_client: r.clientId ?? null,
 });
 
-export function RecordTaskModal({ open, onClose, studentId, applicationId, agencyId, linkedinId, clientId, recordLabel, onSaved }: TaskRecordRef & {
+export function RecordTaskModal({ open, onClose, studentId, applicationId, agencyId, linkedinId, clientId, recordLabel, onSaved, initialMode = 'task' }: TaskRecordRef & {
   open: boolean; onClose: () => void;
+  /** Which action is selected when the form opens (both stay available). */
+  initialMode?: Mode;
   /** The record the action was started from (an application implies its student). */
   /** Shown read-only in the form, e.g. "SSI-24106 · Student A — University B". */
   recordLabel: string;
@@ -44,7 +46,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
 
   useEffect(() => {
     if (!open) return;
-    setMode('task'); setF(blank()); setError(''); requestId.current = crypto.randomUUID();
+    setMode(initialMode); setF(blank()); setError(''); requestId.current = crypto.randomUUID();
     if (!supabase) { setPeople([]); return; }
     let alive = true;
     setPeople(null);
@@ -54,7 +56,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
     });
     void supabase.rpc('record_task_context', args).then(({ data }) => { if (alive) setOwner(((data ?? null) as { owner_name?: string | null } | null)?.owner_name ?? null); });
     return () => { alive = false; };
-  }, [open, studentId, applicationId, agencyId, linkedinId, clientId]);
+  }, [open, studentId, applicationId, agencyId, linkedinId, clientId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const assignable = (people ?? []).filter((p) => p.kind === 'assign');
   const chain = (people ?? []).filter((p) => p.kind === 'escalate');

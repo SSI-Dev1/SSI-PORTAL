@@ -11,6 +11,8 @@ import { ApplicationMilestones } from './ApplicationMilestones';
 import { ApplicationCommission } from './ApplicationCommission';
 import { supabase } from '../auth/auth';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from './RecordTaskModal';
+import { TrackingEditor } from './RecordsUI';
+import { useAppRecord, useFilterOptions } from '../lib/appRecords';
 import { ROLE_LABEL } from '../auth/roles';
 import type { UserRole } from '../data/types';
 
@@ -326,6 +328,8 @@ export function ApplicationDetailsModal({ app, onClose }: { app?: Application; o
               </section>
             )}
 
+            <ApplicationTracking applicationId={app.id} />
+
             {internal && canRaiseRecordTasks(session) && <RecordTaskHistory applicationId={app.id} rev={taskRev} />}
 
             {internal && <ApplicationCommission applicationId={app.id} partnerId={app.partnerId} universityId={app.universityId} />}
@@ -365,5 +369,18 @@ function Info({ label, children }: { label: string; children: ReactNode }) {
       <dt className="text-[11.5px] font-medium uppercase tracking-wide text-ink-mute">{label}</dt>
       <dd className="mt-0.5 break-words font-medium text-heading">{children}</dd>
     </div>
+  );
+}
+
+/** Priority, offer, current status, fee payment and visa (0070) — editable by staff with Students or Applications. */
+function ApplicationTracking({ applicationId }: { applicationId: string }) {
+  const { rec, reload } = useAppRecord(`a:${applicationId}`);
+  const { opts } = useFilterOptions();
+  if (!rec) return null;
+  return (
+    <section className="rounded-2xl border border-line p-5">
+      <h4 className="mb-4 font-display text-sm font-semibold text-heading">Offer, fee and visa tracking</h4>
+      <TrackingEditor record={rec} opts={opts} onSaved={() => void reload()} />
+    </section>
   );
 }

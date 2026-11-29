@@ -606,14 +606,14 @@ export function Progress({ value, className, color = 'bg-gradient-to-r from-bran
 }
 
 /** Simple responsive table shell. */
-export function Table({ head, children, className }: { head: ReactNode[]; children: ReactNode; className?: string }) {
+export function Table({ head, children, className, compact }: { head: ReactNode[]; children: ReactNode; className?: string; /** Tighter cells for wide tables. */ compact?: boolean }) {
   return (
     <div className={cn('overflow-x-auto', className)}>
       <table className="w-full min-w-[720px] text-left text-sm">
         <thead>
           <tr className="border-b border-line bg-canvas/70">
             {head.map((h, i) => (
-              <th key={i} className="whitespace-nowrap px-5 py-3 text-[11.5px] font-semibold uppercase tracking-wider text-ink-mute">
+              <th key={i} className={cn('whitespace-nowrap py-3 text-[11.5px] font-semibold uppercase tracking-wider text-ink-mute', compact ? 'px-3.5' : 'px-5')}>
                 {h}
               </th>
             ))}

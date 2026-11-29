@@ -14,6 +14,7 @@ const DesignSystem = import.meta.env.DEV ? lazy(() => import('./pages/DesignSyst
 const ShellDemo = import.meta.env.DEV ? lazy(() => import('./pages/ShellDemo')) : null;
 const UsersDemo = import.meta.env.DEV ? lazy(() => import('./pages/admin/UserManagement')) : null;
 const RealtimeDemo = import.meta.env.DEV ? lazy(() => import('./pages/RealtimeDemo')) : null;
+const DashboardDemo = import.meta.env.DEV ? lazy(() => import('./pages/DashboardDemo')) : null;
 const ApplicationFormDemo = import.meta.env.DEV ? lazy(() => import('./pages/ApplicationFormDemo')) : null;
 const CatalogueDemo = import.meta.env.DEV ? lazy(() => import('./pages/CatalogueDemo')) : null;
 const HRDemo = import.meta.env.DEV ? lazy(() => import('./pages/HRDemo')) : null;
@@ -230,6 +231,16 @@ export default function App() {
                 element={
                   <Suspense fallback={null}>
                     <ApplicationFormDemo />
+                  </Suspense>
+                }
+              />
+            )}
+            {DashboardDemo && (
+              <Route
+                path="/ui/dashboards"
+                element={
+                  <Suspense fallback={null}>
+                    <DashboardDemo />
                   </Suspense>
                 }
               />

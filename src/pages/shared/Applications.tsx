@@ -1,33 +1,47 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { FilePlus2, FileStack } from 'lucide-react';
-import { Avatar, Button, Card, EmptyState, FilterSelect, PageHeader, Pagination, Progress, SearchInput, Segmented, Table, usePaged } from '../../components/ui';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  ArrowUpRight, CheckCircle2, Clock, Download, Eye, FilePlus2, FileStack, FileText, Filter, FolderOpen, MessageSquare, MoreHorizontal, PauseCircle,
+  RotateCcw, UserPlus, XCircle,
+} from 'lucide-react';
+import { Alert, Avatar, Button, Card, DateRangePicker, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Segmented, Table } from '../../components/ui';
 import { useToast } from '../../components/feedback';
 import { ApplicationForm } from '../../components/forms/ApplicationForm';
-import { ApplicationDetailsModal, StatusBadge, stageProgress } from '../../components/ApplicationDetailsModal';
+import { ApplicationDetailsModal } from '../../components/ApplicationDetailsModal';
 import { ChatButton } from '../../components/ApplicationChat';
 import { useChat } from '../../store/chat';
 import { useLookup, useScoped, useStore } from '../../store/store';
-import { APP_STATUSES, type AppStatus } from '../../data/types';
-import { INTAKES } from '../../data/seed';
-import { appStatusColor, cn, countryFlag, formatDate, fullName, matches } from '../../lib/utils';
+import { APP_STATUSES } from '../../data/types';
+import { appStatusColor, cn, countryFlag, formatDate, fullName } from '../../lib/utils';
 import { partnerCan } from '../../auth/roles';
+import { RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
+import { exportCsv } from '../../components/hr';
+import { PriorityBadge, PrioritySelector, SheetApplicationModal, StatCard, TrackingBadge } from '../../components/RecordsUI';
+import {
+  TRACKING_LABELS, fetchAllRecords, priorityLabel, studentNo, trackingLabel, useAppliedFilters, useApplicationDashboard, useFilterOptions,
+  type AppRecord,
+} from '../../lib/appRecords';
+
+const PER_PAGE = 10;
 
 export default function Applications() {
   const scoped = useScoped();
   const lk = useLookup();
   const { actions, session } = useStore();
   const toast = useToast();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [q, setQ] = useState('');
-  const [status, setStatus] = useState(params.get('status') ?? '');
-  const [country, setCountry] = useState('');
-  const [partner, setPartner] = useState('');
-  const [intake, setIntake] = useState('');
+  const staff = session?.role !== 'client';
+  const fl = useAppliedFilters({ status: params.get('status') ?? '' });
+  const { opts } = useFilterOptions();
+  const dash = useApplicationDashboard(fl.applied, fl.page, PER_PAGE);
   const [view, setView] = useState<'list' | 'board'>('list');
   const [formOpen, setFormOpen] = useState(false);
   const [openId, setOpenId] = useState<string | undefined>(params.get('open') ?? undefined);
+  const [sheet, setSheet] = useState<AppRecord | null>(null);
+  const [taskFor, setTaskFor] = useState<{ r: AppRecord; mode: 'task' | 'escalation' } | null>(null);
   const [dragId, setDragId] = useState<string>();
+  const [exporting, setExporting] = useState(false);
   const { openChat } = useChat();
 
   useEffect(() => {
@@ -45,130 +59,159 @@ export default function Applications() {
     }
   }, [params, setParams, openChat]);
 
-  const rows = useMemo(
-    () =>
-      scoped.applications
-        .filter((a) => {
-          const s = lk.student.get(a.studentId);
-          const u = lk.university.get(a.universityId);
-          const c = lk.course.get(a.courseId);
-          return matches(q, a.ref, fullName(s), u?.name, c?.name);
-        })
-        .filter((a) => !status || a.status === status)
-        .filter((a) => !country || lk.university.get(a.universityId)?.country === country)
-        .filter((a) => !partner || a.partnerId === partner)
-        .filter((a) => !intake || a.intake === intake)
-        .sort((a, b) => b.timeline[b.timeline.length - 1].at.localeCompare(a.timeline[a.timeline.length - 1].at)),
-    [scoped.applications, lk, q, status, country, partner, intake],
-  );
-  const paged = usePaged(rows, 10, `${q}${status}${country}${partner}${intake}`);
-  const countries = [...new Set(scoped.universities.map((u) => u.country))];
-  const statusCount = (s: AppStatus) => scoped.applications.filter((a) => a.status === s).length;
+  const d = dash.data;
+  const pages = Math.max(1, Math.ceil((d?.total ?? 0) / PER_PAGE));
+  const agentName = (r: AppRecord) => (r.partner_internal ? 'Direct' : r.partner_name ?? '—');
+  const statusOptions = [
+    ...Object.entries(TRACKING_LABELS.stage).map(([value, label]) => ({ value, label })),
+    ...(opts?.statuses ?? []).filter((s) => !Object.values(TRACKING_LABELS.stage).includes(s)).map((s) => ({ value: s, label: s })),
+  ];
+  const filtered = Object.values(fl.applied).some(Boolean);
+  const open = (r: AppRecord) => (r.application_id ? setOpenId(r.application_id) : setSheet(r));
+  const quickStage = (s: string) => fl.quick('status', fl.applied.status === s ? '' : s);
+
+  const doExport = async () => {
+    setExporting(true);
+    const r = await fetchAllRecords('application_dashboard', fl.applied);
+    setExporting(false);
+    if (!r.ok) return toast.error('Export failed', r.error);
+    const rows = r.data.rows as AppRecord[];
+    if (!rows.length) return toast.info('Nothing to export', 'No applications match the current filters.');
+    exportCsv('applications', rows.map((x) => ({
+      'Student ID': studentNo(x.student_no), 'Student name': x.student_name, 'Application ref': x.application_ref ?? '', Source: x.source === 'crm' ? 'CRM' : 'Imported',
+      'Agent name': agentName(x), Country: x.country ?? '', University: x.university ?? '', Programme: x.programme ?? '', Intake: x.intake ?? '',
+      'Application date': x.applied_on ?? '', 'Application status': x.status_label, Stage: trackingLabel('stage', x.stage) ?? '',
+      Priority: x.priority ? priorityLabel(opts, x.priority) : '', 'Offer status': trackingLabel('offer', x.offer) ?? '',
+      'Current status': trackingLabel('current', x.current_status) ?? '', 'Fee payment': trackingLabel('fee', x.fee) ?? '', 'Visa status': trackingLabel('visa', x.visa) ?? '',
+    })));
+  };
 
   return (
     <>
       <PageHeader
         title="Applications"
-        subtitle={scoped.isAdmin ? 'Track and progress every application across partners.' : 'Follow each application from submission to visa.'}
+        subtitle={scoped.isAdmin ? 'Track and manage all student applications.' : 'Follow each application from submission to visa.'}
         actions={
           <>
-            <Segmented
-              value={view}
-              onChange={setView}
-              options={[
-                { value: 'list', label: 'List' },
-                { value: 'board', label: 'Board' },
-              ]}
-            />
-            {partnerCan(session, 'applications.create') && (
-              <Button icon={FilePlus2} onClick={() => setFormOpen(true)}>
-                New Application
-              </Button>
-            )}
+            <Segmented value={view} onChange={setView} options={[{ value: 'list', label: 'List' }, { value: 'board', label: 'Board' }]} />
+            {partnerCan(session, 'applications.create') && <Button icon={FilePlus2} onClick={() => setFormOpen(true)}>New Application</Button>}
           </>
         }
       />
 
-      <div className="-mx-1 mb-5 flex gap-2 overflow-x-auto px-1 pb-1">
-        <Chip active={!status} onClick={() => setStatus('')} label="All" count={scoped.applications.length} color="rgb(var(--heading))" />
-        {APP_STATUSES.map((s) => (
-          <Chip key={s} active={status === s} onClick={() => setStatus(status === s ? '' : s)} label={s} count={statusCount(s)} color={appStatusColor[s]} />
-        ))}
-      </div>
+      {view === 'list' && (
+        <>
+          <Card className="mb-5 p-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+              <FilterSelect label="All countries" value={fl.draft.country ?? ''} onChange={(v) => fl.set('country', v)} options={opts?.countries ?? []} />
+              {staff && <FilterSelect label="All agents" value={fl.draft.partner ?? ''} onChange={(v) => fl.set('partner', v)}
+                options={(opts?.agents ?? []).map((a) => ({ value: a.id, label: lk.partner.get(a.id)?.internal ? 'Direct' : a.name }))} />}
+              <FilterSelect label="All universities" value={fl.draft.university ?? ''} onChange={(v) => fl.set('university', v)} options={opts?.universities ?? []} />
+              <FilterSelect label="All programmes" value={fl.draft.programme ?? ''} onChange={(v) => fl.set('programme', v)} options={opts?.programmes ?? []} />
+              <FilterSelect label="All intakes" value={fl.draft.intake ?? ''} onChange={(v) => fl.set('intake', v)} options={opts?.intakes ?? []} />
+              <div className="col-span-2 sm:col-span-1"><DateRangePicker className="w-full" aria-label="Application date" placeholder="Application date" from={fl.draft.from ?? ''} to={fl.draft.to ?? ''}
+                onChange={(r) => { fl.set('from', r.from); fl.set('to', r.to); }} /></div>
+              <FilterSelect label="All statuses" value={fl.draft.status ?? ''} onChange={(v) => fl.set('status', v)} options={statusOptions} />
+              <FilterSelect label="All priorities" value={fl.draft.priority ?? ''} onChange={(v) => fl.set('priority', v)}
+                options={[...(opts?.priorities ?? []).map((p) => ({ value: p.code, label: p.label })), { value: 'none', label: 'Not set' }]} />
+              <SearchInput value={fl.search} onChange={fl.setSearch} placeholder="Search by student ID or name…" className="col-span-2" />
+              <div className="col-span-2 flex items-center gap-2 lg:justify-end">
+                <Button icon={Filter} onClick={fl.apply} variant={fl.dirty ? 'primary' : 'secondary'}>Apply Filters</Button>
+                <Button variant="ghost" icon={RotateCcw} onClick={fl.reset}>Reset</Button>
+              </div>
+            </div>
+          </Card>
 
-      <Card>
-        <div className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
-          <SearchInput value={q} onChange={setQ} placeholder="Search student, university, course or ref…" className="lg:w-96" />
-          <div className="flex flex-wrap gap-2.5 lg:ml-auto">
-            {scoped.isAdmin && <FilterSelect label="All partners" value={partner} onChange={setPartner} options={scoped.partners.map((p) => ({ value: p.id, label: p.name }))} />}
-            <FilterSelect label="All countries" value={country} onChange={setCountry} options={countries} />
-            <FilterSelect label="All intakes" value={intake} onChange={setIntake} options={INTAKES} />
+          {dash.error && <Alert tone="error" className="mb-4">{dash.error}</Alert>}
+
+          <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+            <StatCard icon={FileText} tone="blue" value={d ? d.total : null} label="Total Applications" active={!fl.applied.status} onClick={() => fl.quick('status', '')} />
+            <StatCard icon={CheckCircle2} tone="green" value={d ? d.submitted : null} label="Submitted" active={fl.applied.status === 'submitted'} onClick={() => quickStage('submitted')}
+              hint="Sent to the university; the Submitted filter lists those still active" />
+            <StatCard icon={Clock} tone="amber" value={d ? d.pending : null} label="Pending" active={fl.applied.status === 'pending'} onClick={() => quickStage('pending')} />
+            <StatCard icon={PauseCircle} tone="violet" value={d ? d.on_hold : null} label="On Hold" active={fl.applied.status === 'on_hold'} onClick={() => quickStage('on_hold')} />
+            <StatCard icon={XCircle} tone="red" value={d ? d.dropped : null} label="Dropped" active={fl.applied.status === 'dropped'} onClick={() => quickStage('dropped')} />
           </div>
-        </div>
 
-        {rows.length === 0 ? (
-          <EmptyState
-            icon={FileStack}
-            title="No applications found"
-            description={scoped.applications.length ? 'Adjust your filters to see more.' : 'Create your first application to start tracking.'}
-            action={partnerCan(session, 'applications.create') ? <Button icon={FilePlus2} onClick={() => setFormOpen(true)}>New Application</Button> : undefined}
-          />
-        ) : view === 'list' ? (
-          <>
-            <Table head={['Student', 'University / Course', 'Country', 'Intake', 'Applied', 'Progress', 'Status', 'Messages']}>
-              {paged.rows.map((a) => {
-                const s = lk.student.get(a.studentId);
-                const u = lk.university.get(a.universityId);
-                const c = lk.course.get(a.courseId);
-                return (
-                  <tr key={a.id} onClick={() => setOpenId(a.id)} className="group cursor-pointer transition hover:bg-brand-50/30">
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center gap-3">
-                        <Avatar name={fullName(s)} size={34} />
-                        <div>
-                          <div className="whitespace-nowrap font-semibold text-heading group-hover:text-rust">{fullName(s)}</div>
-                          <div className="text-xs text-ink-mute">
-                            {a.ref}
-                            {scoped.isAdmin && ` · ${lk.partner.get(a.partnerId)?.code}`}
-                          </div>
+          <PrioritySelector opts={opts} distribution={d?.priority} value={fl.applied.priority ?? ''} onChange={(v) => fl.quick('priority', v)} />
+
+          <Card>
+            <div className="flex items-center gap-3 p-4">
+              <h2 className="flex items-center gap-2 font-display text-base font-semibold text-heading">
+                <FileStack className="h-4 w-4 text-rust" /> Applications List {d && <span className="text-ink-mute">({d.total.toLocaleString()})</span>}
+              </h2>
+              <Button className="ml-auto" variant="secondary" icon={Download} loading={exporting} onClick={() => void doExport()}>Export</Button>
+            </div>
+            {d && d.rows.length === 0 ? (
+              <EmptyState icon={FileStack} title={filtered ? 'No applications match your filters' : 'No applications yet'}
+                description={filtered ? 'Adjust or reset the filters to see more.' : 'Create your first application to start tracking.'}
+                action={partnerCan(session, 'applications.create') ? <Button icon={FilePlus2} onClick={() => setFormOpen(true)}>New Application</Button> : undefined} />
+            ) : (
+              <div className={dash.loading && d ? 'opacity-60 transition' : 'transition'} aria-busy={dash.loading}>
+                <Table compact head={['Student ID', 'Student Name', ...(staff ? ['Agent Name'] : []), 'Country', 'University', 'Programme', 'Intake', 'Status', 'Priority', '']}>
+                  {!d && Array.from({ length: 6 }, (_, i) => (
+                    <tr key={i}><td colSpan={10} className="px-5 py-4"><div className="h-5 animate-pulse rounded bg-canvas" /></td></tr>
+                  ))}
+                  {d?.rows.map((r) => (
+                    <tr key={r.record_id} onClick={() => open(r)} className="group cursor-pointer transition hover:bg-brand-50/30">
+                      <td className="whitespace-nowrap px-3.5 py-3 font-semibold text-heading">{studentNo(r.student_no)}
+                        {r.application_ref && <div className="text-[11px] font-normal text-ink-mute">{r.application_ref}</div>}</td>
+                      <td className="px-3.5 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <Avatar name={r.student_name} size={30} />
+                          <span className="whitespace-nowrap font-semibold text-heading group-hover:text-rust">{r.student_name}</span>
                         </div>
-                      </div>
-                    </td>
-                    <td className="max-w-[260px] px-5 py-3.5">
-                      <div className="truncate font-medium text-heading">{u?.name}</div>
-                      <div className="truncate text-xs text-ink-mute">{c?.name}</div>
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-ink-soft">
-                      {countryFlag[u?.country ?? '']} {u?.country}
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-ink-soft">{a.intake}</td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-ink-soft">{formatDate(a.appliedAt)}</td>
-                    <td className="w-32 px-5 py-3.5">
-                      <Progress value={stageProgress(a.status)} color={a.status === 'Visa Refused' ? 'bg-red-500' : undefined} />
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <StatusBadge status={a.status} />
-                    </td>
-                    {/* Stays in view when the table scrolls sideways on smaller screens. */}
-                    <td className="sticky right-0 bg-surface px-5 py-3.5" onClick={(e) => e.stopPropagation()}>
-                      <ChatButton applicationId={a.id} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </Table>
-            <Pagination page={paged.page} pages={paged.pages} onPage={paged.setPage} total={rows.length} label="applications" />
-          </>
-        ) : (
-          <div className="overflow-x-auto p-4 pt-0">
-            {scoped.isAdmin && <p className="mb-3 text-xs text-ink-mute">Tip: drag a card to another column to change its status.</p>}
+                      </td>
+                      {staff && <td className="max-w-[160px] truncate px-3.5 py-3 text-ink-soft">{agentName(r)}</td>}
+                      <td className="whitespace-nowrap px-3.5 py-3 text-ink-soft">{r.country ? `${countryFlag[r.country] ?? ''} ${r.country}` : '—'}</td>
+                      <td className="max-w-[220px] px-3.5 py-3"><div className="line-clamp-2 text-heading">{r.university ?? '—'}</div></td>
+                      <td className="max-w-[200px] px-3.5 py-3"><div className="line-clamp-2 text-ink-soft">{r.programme ?? '—'}</div></td>
+                      <td className="whitespace-nowrap px-3.5 py-3 text-ink-soft">{r.intake ?? '—'}</td>
+                      <td className="px-3.5 py-3">
+                        <TrackingBadge kind="stage" code={r.stage} />
+                        <div className="mt-0.5 max-w-[160px] truncate text-[11px] text-ink-mute" title={r.status_label}>{r.status_label}</div>
+                      </td>
+                      <td className="px-3.5 py-3"><PriorityBadge opts={opts} code={r.priority} /></td>
+                      <td className="sticky right-0 bg-surface px-3 py-3.5" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-1">
+                          {r.application_id && <ChatButton applicationId={r.application_id} />}
+                          <Menu
+                            trigger={() => (
+                              <button type="button" aria-label="Application actions" className="rounded-lg p-1.5 text-ink-mute hover:bg-canvas hover:text-heading">
+                                <MoreHorizontal className="h-4 w-4" />
+                              </button>
+                            )}
+                            items={[
+                              { label: 'Application details', icon: Eye, onClick: () => open(r) },
+                              ...(canRaiseRecordTasks(session) ? [
+                                { label: 'Assign to junior', icon: UserPlus, onClick: () => setTaskFor({ r, mode: 'task' }) },
+                                { label: 'Escalate to senior', icon: ArrowUpRight, onClick: () => setTaskFor({ r, mode: 'escalation' }) },
+                              ] : []),
+                              ...(r.application_id ? [{ label: 'Messages', icon: MessageSquare, onClick: () => openChat(r.application_id!) }] : []),
+                              { label: 'Documents', icon: FolderOpen, onClick: () => navigate(`${scoped.base}/students/${r.student_id}#documents`) },
+                            ]}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </Table>
+                <Pagination page={fl.page} pages={pages} onPage={fl.setPage} total={d?.total ?? 0} label="applications" />
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+
+      {view === 'board' && (
+        <Card>
+          <div className="overflow-x-auto p-4">
+            <p className="mb-3 text-xs text-ink-mute">The board shows CRM applications by status.{scoped.isAdmin && ' Drag a card to another column to change its status.'}</p>
             <div className="flex gap-3">
-              {APP_STATUSES.filter((s) => !status || s === status).map((col) => {
-                const items = rows.filter((a) => a.status === col);
+              {APP_STATUSES.map((col) => {
+                const items = scoped.applications.filter((a) => a.status === col);
                 return (
-                  <div
-                    key={col}
-                    onDragOver={(e) => scoped.isAdmin && e.preventDefault()}
+                  <div key={col} onDragOver={(e) => scoped.isAdmin && e.preventDefault()}
                     onDrop={() => {
                       if (!dragId || !scoped.isAdmin) return;
                       const app = scoped.applications.find((a) => a.id === dragId);
@@ -178,8 +221,7 @@ export default function Applications() {
                       }
                       setDragId(undefined);
                     }}
-                    className="flex w-64 shrink-0 flex-col rounded-2xl bg-canvas p-2.5"
-                  >
+                    className="flex w-64 shrink-0 flex-col rounded-2xl bg-canvas p-2.5">
                     <div className="mb-2 flex items-center gap-2 px-1.5 py-1">
                       <span className="h-2 w-2 rounded-full" style={{ background: appStatusColor[col] }} />
                       <span className="text-[13px] font-semibold text-heading">{col}</span>
@@ -191,25 +233,16 @@ export default function Applications() {
                         const u = lk.university.get(a.universityId);
                         return (
                           <div key={a.id} className="relative">
-                          <button
-                            type="button"
-                            draggable={scoped.isAdmin}
-                            onDragStart={() => setDragId(a.id)}
-                            onClick={() => setOpenId(a.id)}
-                            className={cn('w-full rounded-xl border border-line bg-surface p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-card', dragId === a.id && 'opacity-50')}
-                          >
-                            <div className="flex items-center gap-2">
-                              <Avatar name={fullName(s)} size={26} />
-                              <span className="truncate text-sm font-semibold text-heading">{fullName(s)}</span>
-                            </div>
-                            <div className="mt-2 truncate text-xs text-ink-soft">
-                              {countryFlag[u?.country ?? '']} {u?.name}
-                            </div>
-                            <div className="mt-1 text-[11px] text-ink-mute">
-                              {a.intake} · {a.ref}
-                            </div>
-                          </button>
-                          <ChatButton applicationId={a.id} className="absolute bottom-2 right-2 h-8 w-8" />
+                            <button type="button" draggable={scoped.isAdmin} onDragStart={() => setDragId(a.id)} onClick={() => setOpenId(a.id)}
+                              className={cn('w-full rounded-xl border border-line bg-surface p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-card', dragId === a.id && 'opacity-50')}>
+                              <div className="flex items-center gap-2">
+                                <Avatar name={fullName(s)} size={26} />
+                                <span className="truncate text-sm font-semibold text-heading">{fullName(s)}</span>
+                              </div>
+                              <div className="mt-2 truncate text-xs text-ink-soft">{countryFlag[u?.country ?? '']} {u?.name}</div>
+                              <div className="mt-1 text-[11px] text-ink-mute">{a.intake} · {a.ref} · {formatDate(a.appliedAt)}</div>
+                            </button>
+                            <ChatButton applicationId={a.id} className="absolute bottom-2 right-2 h-8 w-8" />
                           </div>
                         );
                       })}
@@ -220,28 +253,15 @@ export default function Applications() {
               })}
             </div>
           </div>
-        )}
-      </Card>
-
-      <ApplicationForm open={formOpen} onClose={() => setFormOpen(false)} onSaved={(id) => setOpenId(id)} />
-      <ApplicationDetailsModal app={scoped.applications.find((a) => a.id === openId)} onClose={() => setOpenId(undefined)} />
-    </>
-  );
-}
-
-function Chip({ label, count, active, onClick, color }: { label: string; count: number; active: boolean; onClick: () => void; color: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-[13px] font-semibold transition',
-        active ? 'border-navy bg-navy text-white shadow-card dark:border-navy-500 dark:bg-navy-500' : 'border-line bg-surface text-ink-soft hover:border-navy-200 hover:text-heading',
+        </Card>
       )}
-    >
-      <span className="h-2 w-2 rounded-full" style={{ background: active && label === 'All' ? '#FBA51E' : color }} />
-      {label}
-      <span className={cn('rounded-md px-1.5 text-[11px]', active ? 'bg-white/15' : 'bg-canvas')}>{count}</span>
-    </button>
+
+      <ApplicationForm open={formOpen} onClose={() => setFormOpen(false)} onSaved={(id) => { void dash.reload(); setOpenId(id); }} />
+      <ApplicationDetailsModal app={scoped.applications.find((a) => a.id === openId)} onClose={() => setOpenId(undefined)} />
+      <SheetApplicationModal record={sheet} opts={opts} base={scoped.base} onClose={() => setSheet(null)} onSaved={() => void dash.reload()} />
+      <RecordTaskModal open={!!taskFor} onClose={() => setTaskFor(null)} initialMode={taskFor?.mode}
+        studentId={taskFor?.r.application_id ? undefined : taskFor?.r.student_id} applicationId={taskFor?.r.application_id ?? undefined}
+        recordLabel={taskFor ? `${taskFor.r.application_ref ?? studentNo(taskFor.r.student_no)} · ${taskFor.r.student_name} — ${taskFor.r.university ?? 'University'}${taskFor.r.programme ? ` · ${taskFor.r.programme}` : ''}` : ''} />
+    </>
   );
 }

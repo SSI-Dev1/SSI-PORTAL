@@ -1,48 +1,49 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Eye, FilePlus2, FileSpreadsheet, ListChecks, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, Users } from 'lucide-react';
-import { Avatar, Badge, Button, Card, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Table, usePaged } from '../../components/ui';
+import {
+  Download, Eye, FilePlus2, FileSpreadsheet, FileText, Filter, History, ListChecks, MoreHorizontal, PauseCircle, Pencil, Plus, RotateCcw,
+  Trash2, UserPlus, Users, XCircle,
+} from 'lucide-react';
+import { Alert, Avatar, Button, Card, DateRangePicker, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Table } from '../../components/ui';
 import { useConfirm, useToast } from '../../components/feedback';
 import { StudentForm } from '../../components/forms/StudentForm';
 import { ApplicationForm } from '../../components/forms/ApplicationForm';
 import { useLookup, useScoped, useStore } from '../../store/store';
-import { COUNTRIES } from '../../data/seed';
 import type { Student, StudentStatus } from '../../data/types';
-import { countryFlag, formatDate, fullName, matches, type Tone } from '../../lib/utils';
+import { countryFlag, type Tone } from '../../lib/utils';
 import { partnerCan, type PartnerPermission } from '../../auth/roles';
 import { StudentImportDialog, canImportStudents } from '../../components/StudentImport';
-import { preferenceProgress, useUniversityPreferences, type UniversityPreference } from '../../lib/studentPreferences';
 import { RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
+import { exportCsv } from '../../components/hr';
+import { BreakdownCard, PrioritySelector, StatCard, TrackingBadge } from '../../components/RecordsUI';
+import {
+  fetchAllRecords, priorityLabel, studentNo, trackingLabel, useAppliedFilters, useFilterOptions, useStudentDashboard,
+  type StudentRow,
+} from '../../lib/appRecords';
 
 export const studentTone: Record<StudentStatus, Tone> = { Lead: 'blue', Active: 'green', Enrolled: 'navy', 'On Hold': 'amber' };
+
+const PER_PAGE = 10;
 
 export default function Students() {
   const scoped = useScoped();
   const lk = useLookup();
-  const { actions } = useStore();
+  const { actions, session, canDelete } = useStore();
   const toast = useToast();
   const confirm = useConfirm();
-  const { session, canDelete } = useStore();
   const can = (p: PartnerPermission) => partnerCan(session, p);
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [q, setQ] = useState('');
-  const [status, setStatus] = useState('');
-  const [country, setCountry] = useState('');
-  const [partner, setPartner] = useState(params.get('partner') ?? '');
+  const staff = session?.role !== 'client';
+  const fl = useAppliedFilters({ partner: params.get('partner') ?? '' });
+  const { opts } = useFilterOptions();
+  const dash = useStudentDashboard(fl.applied, fl.page, PER_PAGE);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Student | undefined>();
   const [appFor, setAppFor] = useState<string | undefined>();
   const [importing, setImporting] = useState(false);
-  // University choices (staff only): one row per student in the list, the primary choice shown.
-  const staff = session?.role !== 'client';
-  const prefs = useUniversityPreferences(staff);
-  const prefsBy = useMemo(() => {
-    const m = new Map<string, UniversityPreference[]>();
-    (prefs.rows ?? []).forEach((p) => { const a = m.get(p.student_id) ?? []; a.push(p); m.set(p.student_id, a); });
-    return m;
-  }, [prefs.rows]);
-  const [taskFor, setTaskFor] = useState<Student | null>(null);
+  const [taskFor, setTaskFor] = useState<StudentRow | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (params.get('new') === '1') {
@@ -53,135 +54,158 @@ export default function Students() {
     }
   }, [params, setParams]);
 
-  const appCount = useMemo(() => {
-    const m = new Map<string, number>();
-    scoped.applications.forEach((a) => m.set(a.studentId, (m.get(a.studentId) ?? 0) + 1));
-    return m;
-  }, [scoped.applications]);
+  const d = dash.data;
+  const st = d?.stats;
+  const base = st?.applications ?? 0;
+  const pages = Math.max(1, Math.ceil((d?.total_students ?? 0) / PER_PAGE));
+  const agentName = (r: { partner_internal: boolean; partner_name: string | null }) => (r.partner_internal ? 'Direct' : r.partner_name ?? '—');
+  const filtered = Object.values(fl.applied).some(Boolean);
 
-  const rows = useMemo(
-    () =>
-      scoped.students
-        .filter((s) => matches(q, fullName(s), s.email, s.phone, s.passportNo))
-        .filter((s) => !status || s.status === status)
-        .filter((s) => !country || s.preferredCountries.includes(country))
-        .filter((s) => !partner || s.partnerId === partner)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [scoped.students, q, status, country, partner],
-  );
-  const paged = usePaged(rows, 10, `${q}${status}${country}${partner}`);
-
-  const remove = async (s: Student) => {
+  const remove = async (id: string) => {
+    const s = lk.student.get(id);
+    if (!s) return;
+    const name = `${s.firstName} ${s.lastName}`;
     const ok = await confirm({
       title: 'Delete student?',
-      message: `${fullName(s)} will be permanently removed. A student with applications cannot be deleted — delete the applications first.`,
+      message: `${name} will be permanently removed. A student with applications cannot be deleted — delete the applications first.`,
       confirmLabel: 'Delete student',
       danger: true,
     });
-    if (ok) {
-      if (await actions.removeStudent(s.id)) toast.success('Student deleted', fullName(s));
-    }
+    if (ok && (await actions.removeStudent(s.id))) { toast.success('Student deleted', name); void dash.reload(); }
   };
 
-  const counts = (st: StudentStatus) => scoped.students.filter((s) => s.status === st).length;
+  const doExport = async () => {
+    setExporting(true);
+    const r = await fetchAllRecords('student_dashboard', fl.applied);
+    setExporting(false);
+    if (!r.ok) return toast.error('Export failed', r.error);
+    if (!r.data.rows.length) return toast.info('Nothing to export', 'No students match the current filters.');
+    exportCsv('students', (r.data.rows as StudentRow[]).map((x) => ({
+      'Student ID': studentNo(x.student_no), Name: x.name, Email: x.email ?? '', Phone: x.phone ?? '', Country: x.country ?? '', Intake: x.intake ?? '',
+      Applications: x.applications, 'Offer status': trackingLabel('offer', x.offer) ?? '', 'Current status': trackingLabel('current', x.current_status) ?? '',
+      'Visa status': trackingLabel('visa', x.visa) ?? '', 'Partner / Agent': agentName(x), 'Student status': x.status,
+    })));
+  };
 
   return (
     <>
       <PageHeader
         title={scoped.isAdmin ? 'Students' : 'My Students'}
-        subtitle={scoped.isAdmin ? 'Every student across all partner workspaces.' : 'Manage your students and start new applications.'}
+        subtitle={scoped.isAdmin ? 'Track and manage your student database.' : 'Manage your students and start new applications.'}
         actions={<>
           {canImportStudents(session) && <Button variant="secondary" icon={FileSpreadsheet} onClick={() => setImporting(true)}>Import students (Excel)</Button>}
           {can('students.add') && (
-            <Button icon={UserPlus} onClick={() => { setEditing(undefined); setFormOpen(true); }}>
-              Add Student
-            </Button>
+            <Button icon={UserPlus} onClick={() => { setEditing(undefined); setFormOpen(true); }}>Add Student</Button>
           )}
         </>}
       />
 
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
-        {(['Active', 'Lead', 'Enrolled', 'On Hold'] as StudentStatus[]).map((st) => (
-          <button
-            key={st}
-            type="button"
-            onClick={() => setStatus(status === st ? '' : st)}
-            className={`rounded-2xl border bg-surface px-4 py-3 text-left shadow-card transition hover:-translate-y-0.5 ${status === st ? 'border-rust ring-2 ring-brand/20' : 'border-line'}`}
-          >
-            <div className="text-xs font-medium text-ink-soft">{st}</div>
-            <div className="font-display text-xl font-semibold text-heading">{counts(st)}</div>
-          </button>
-        ))}
+      {/* Filters: chosen values apply with "Apply Filters"; search applies as you type. */}
+      <Card className="mb-5 p-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+          <FilterSelect label="All countries" value={fl.draft.country ?? ''} onChange={(v) => fl.set('country', v)} options={opts?.countries ?? []} />
+          <FilterSelect label="All intakes" value={fl.draft.intake ?? ''} onChange={(v) => fl.set('intake', v)} options={opts?.intakes ?? []} />
+          <div className="col-span-2 sm:col-span-1"><DateRangePicker className="w-full" aria-label="Application date range" placeholder="Application date range" from={fl.draft.from ?? ''} to={fl.draft.to ?? ''}
+            onChange={(r) => { fl.set('from', r.from); fl.set('to', r.to); }} /></div>
+          <FilterSelect label="Application submitted: All" value={fl.draft.submitted ?? ''} onChange={(v) => fl.set('submitted', v)}
+            options={[{ value: 'yes', label: 'Submitted' }, { value: 'no', label: 'Not submitted' }]} />
+          <FilterSelect label="All priorities" value={fl.draft.priority ?? ''} onChange={(v) => fl.set('priority', v)}
+            options={[...(opts?.priorities ?? []).map((p) => ({ value: p.code, label: p.label })), { value: 'none', label: 'Not set' }]} />
+          {staff && (
+            <FilterSelect label="All agents" value={fl.draft.partner ?? ''} onChange={(v) => fl.set('partner', v)}
+              options={scoped.partners.map((p) => ({ value: p.id, label: p.internal ? 'Direct' : p.name }))} />
+          )}
+          <div className="col-span-2 flex items-center gap-2 lg:justify-end">
+            <Button icon={Filter} onClick={fl.apply} variant={fl.dirty ? 'primary' : 'secondary'}>Apply Filters</Button>
+            <Button variant="ghost" icon={RotateCcw} onClick={fl.reset}>Reset</Button>
+          </div>
+        </div>
+      </Card>
+
+      {dash.error && <Alert tone="error" className="mb-4">{dash.error}</Alert>}
+
+      <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatCard icon={Users} tone="teal" value={d ? d.total_students : null} label="Total Students" hint="Unique students — one per student, however many applications" />
+        <StatCard icon={FileText} tone="green" value={st ? st.submitted : null} label="Applications Submitted" active={fl.applied.submitted === 'yes'}
+          onClick={() => fl.quick('submitted', fl.applied.submitted === 'yes' ? '' : 'yes')} hint="Applications sent to the university, including any later put on hold or dropped" />
+        <StatCard icon={PauseCircle} tone="amber" value={st ? st.on_hold : null} label="Applications On Hold" active={fl.applied.status === 'on_hold'}
+          onClick={() => fl.quick('status', fl.applied.status === 'on_hold' ? '' : 'on_hold')} />
+        <StatCard icon={XCircle} tone="red" value={st ? st.dropped : null} label="Applications Dropped" active={fl.applied.status === 'dropped'}
+          onClick={() => fl.quick('status', fl.applied.status === 'dropped' ? '' : 'dropped')} />
+      </div>
+
+      <PrioritySelector opts={opts} distribution={st?.priority} value={fl.applied.priority ?? ''} onChange={(v) => fl.quick('priority', v)} />
+
+      <div className="mb-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <BreakdownCard title="Offer Status" base={base} items={[
+          { key: 'received', label: 'Total Offers Received', value: st?.offer.received ?? 0, color: 'blue' },
+          { key: 'unconditional', label: 'Unconditional Offer', value: st?.offer.unconditional ?? 0, color: 'green' },
+          { key: 'conditional', label: 'Conditional Offer', value: st?.offer.conditional ?? 0, color: 'orange' },
+          { key: 'waiting', label: 'Offer Waiting', value: st?.offer.waiting ?? 0, color: 'violet' },
+          { key: 'rejected', label: 'Offer Rejected / Ineligible', value: st?.offer.rejected ?? 0, color: 'red' },
+        ]} />
+        <BreakdownCard title="Current Status" base={base} items={[
+          { key: 'will_proceed', label: 'Offer Received & Will Proceed', value: st?.current.will_proceed ?? 0, color: 'blue' },
+          { key: 'offer_waiting', label: 'Offer Waiting', value: st?.current.offer_waiting ?? 0, color: 'green' },
+          { key: 'deferred_with_offer', label: 'Deferred With Offer', value: st?.current.deferred_with_offer ?? 0, color: 'orange' },
+          { key: 'deferred_without_offer', label: 'Deferred Without Offer', value: st?.current.deferred_without_offer ?? 0, color: 'violet' },
+          { key: 'on_hold_with_offer', label: 'On Hold With Offer', value: st?.current.on_hold_with_offer ?? 0, color: 'teal' },
+        ]} />
+        <BreakdownCard title="Fee Payment Status" base={base} items={[
+          { key: 'initial_paid', label: 'Initial Fee Paid', value: st?.fee.initial_paid ?? 0, color: 'blue' },
+          { key: 'full_paid', label: 'Full Fee Paid', value: st?.fee.full_paid ?? 0, color: 'green' },
+        ]} footnote={base ? `Bars show the share of the ${base.toLocaleString()} applications in view.` : undefined} />
+        <BreakdownCard title="Visa Status" base={base} items={[
+          { key: 'processing', label: 'Visa Processing', value: st?.visa.processing ?? 0, color: 'blue' },
+          { key: 'submitted', label: 'Visa Submitted', value: st?.visa.submitted ?? 0, color: 'green' },
+          { key: 'received', label: 'Visa Received', value: st?.visa.received ?? 0, color: 'orange' },
+          { key: 'rejected', label: 'Visa Rejection', value: st?.visa.rejected ?? 0, color: 'violet' },
+          { key: 'resubmission', label: 'Visa Resubmission', value: st?.visa.resubmission ?? 0, color: 'red' },
+        ]} />
       </div>
 
       <Card>
         <div className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
-          <SearchInput value={q} onChange={setQ} placeholder="Search by name, email, phone or passport…" className="lg:w-96" />
-          <div className="flex flex-wrap gap-2.5 lg:ml-auto">
-            {scoped.isAdmin && (
-              <FilterSelect label="All partners" value={partner} onChange={setPartner} options={scoped.partners.map((p) => ({ value: p.id, label: p.name }))} />
-            )}
-            <FilterSelect label="All destinations" value={country} onChange={setCountry} options={COUNTRIES} />
-            <FilterSelect label="All statuses" value={status} onChange={setStatus} options={['Lead', 'Active', 'Enrolled', 'On Hold']} />
+          <h2 className="flex items-center gap-2 font-display text-base font-semibold text-heading">
+            <Users className="h-4 w-4 text-rust" /> Students {d && <span className="text-ink-mute">({d.total_students.toLocaleString()})</span>}
+          </h2>
+          <div className="flex flex-1 flex-col gap-2 sm:flex-row lg:justify-end">
+            <SearchInput value={fl.search} onChange={fl.setSearch} placeholder="Search by name, email, phone, passport or student ID…" className="lg:w-96" />
+            <Button variant="secondary" icon={Download} loading={exporting} onClick={() => void doExport()}>Export</Button>
           </div>
         </div>
-        {rows.length === 0 ? (
+        {d && d.rows.length === 0 ? (
           <EmptyState
             icon={Users}
-            title={scoped.students.length ? 'No students match your filters' : 'No students yet'}
-            description={scoped.students.length ? 'Try a different search or clear the filters.' : 'Add your first student to start building applications.'}
+            title={filtered ? 'No students match your filters' : 'No students yet'}
+            description={filtered ? 'Try a different search or reset the filters.' : 'Add your first student to start building applications.'}
             action={can('students.add') ? <Button icon={Plus} onClick={() => setFormOpen(true)}>Add Student</Button> : undefined}
           />
         ) : (
-          <>
-            <Table head={['Student', ...(scoped.isAdmin ? ['Agent'] : []), 'Destinations', ...(staff ? ['Primary university'] : []), 'Level / Intake', 'Applications', 'Status', 'Added', '']}>
-              {paged.rows.map((s) => (
+          <div className={dash.loading && d ? 'opacity-60 transition' : 'transition'} aria-busy={dash.loading}>
+            <Table compact head={['Name', 'Country', 'Intake', 'Application(s)', 'Offer Status', 'Current Status', 'Visa Status', 'Partner', '']}>
+              {!d && Array.from({ length: 5 }, (_, i) => (
+                <tr key={i}><td colSpan={9} className="px-5 py-4"><div className="h-5 animate-pulse rounded bg-canvas" /></td></tr>
+              ))}
+              {d?.rows.map((s) => (
                 <tr key={s.id} className="group cursor-pointer transition hover:bg-brand-50/30" onClick={() => navigate(`${scoped.base}/students/${s.id}`)}>
-                  <td className="px-5 py-3.5">
+                  <td className="px-3.5 py-3">
                     <div className="flex items-center gap-3">
-                      <Avatar name={fullName(s)} size={36} />
+                      <Avatar name={s.name} size={36} />
                       <div className="min-w-0">
-                        <div className="font-semibold text-heading group-hover:text-rust">{fullName(s)}</div>
-                        <div className="truncate text-xs text-ink-mute">{s.email}</div>
+                        <div className="font-semibold text-heading group-hover:text-rust">{s.name}</div>
+                        <div className="truncate text-xs text-ink-mute">{studentNo(s.student_no)} · {s.email}</div>
                       </div>
                     </div>
                   </td>
-                  {scoped.isAdmin && <td className="px-5 py-3.5 text-ink-soft">{lk.partner.get(s.partnerId)?.internal ? 'Direct' : lk.partner.get(s.partnerId)?.name}</td>}
-                  <td className="px-5 py-3.5">
-                    <div className="flex flex-wrap gap-1">
-                      {s.preferredCountries.map((c) => (
-                        <span key={c} className="rounded-md bg-canvas px-1.5 py-0.5 text-xs text-ink-soft" title={c}>
-                          {countryFlag[c]} {c.replace('United ', 'U.')}
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-                  {staff && (() => {
-                    const list = prefsBy.get(s.id) ?? [];
-                    const pr = list.find((p) => p.is_primary);
-                    const prog = pr ? preferenceProgress(pr) : null;
-                    return (
-                      <td className="max-w-[260px] px-5 py-3.5">
-                        {pr ? <><div className="truncate font-medium text-heading" title={pr.university_name}>{pr.university_name}</div>
-                          <div className="truncate text-xs text-ink-mute" title={pr.course_name ?? ''}>{pr.course_name ?? '—'}</div>
-                          <div className="mt-1 flex flex-wrap gap-1"><Badge tone={prog!.tone}>{prog!.label}</Badge>{list.length > 1 && <Badge tone="slate">{list.length} choices</Badge>}</div></>
-                          : list.length ? <><Badge tone={s.priorityConflict ? 'amber' : 'slate'}>{s.priorityConflict ? 'Priority conflict' : 'No primary'}</Badge> <span className="text-xs text-ink-mute">{list.length} choices</span></>
-                          : <span className="text-ink-mute">—</span>}
-                      </td>
-                    );
-                  })()}
-                  <td className="px-5 py-3.5">
-                    <div className="text-heading">{s.preferredLevel}</div>
-                    <div className="text-xs text-ink-mute">{s.priorityIntake ?? s.preferredIntake}</div>
-                  </td>
-                  <td className="px-5 py-3.5 font-semibold text-heading">{appCount.get(s.id) ?? 0}</td>
-                  <td className="px-5 py-3.5">
-                    <Badge tone={studentTone[s.status]} dot>
-                      {s.status}
-                    </Badge>
-                  </td>
-                  <td className="whitespace-nowrap px-5 py-3.5 text-ink-soft">{formatDate(s.createdAt)}</td>
-                  <td className="px-5 py-3.5" onClick={(e) => e.stopPropagation()}>
+                  <td className="whitespace-nowrap px-3.5 py-3 text-ink-soft">{s.country ? `${countryFlag[s.country] ?? ''} ${s.country}` : '—'}</td>
+                  <td className="whitespace-nowrap px-3.5 py-3 text-ink-soft">{s.intake ?? '—'}</td>
+                  <td className="px-3.5 py-3 font-semibold text-heading" title={s.lead_university ?? undefined}>{s.applications}</td>
+                  <td className="px-3.5 py-3"><TrackingBadge kind="offer" code={s.offer} /></td>
+                  <td className="px-3.5 py-3"><TrackingBadge kind="current" code={s.current_status} /></td>
+                  <td className="px-3.5 py-3"><TrackingBadge kind="visa" code={s.visa} /></td>
+                  <td className="max-w-[180px] truncate px-3.5 py-3 text-ink-soft">{agentName(s)}</td>
+                  <td className="sticky right-0 bg-surface px-3 py-3" onClick={(e) => e.stopPropagation()}>
                     <Menu
                       trigger={() => (
                         <button type="button" aria-label="Student actions" className="rounded-lg p-1.5 text-ink-mute hover:bg-canvas hover:text-heading">
@@ -189,26 +213,30 @@ export default function Students() {
                         </button>
                       )}
                       items={[
-                        { label: 'View profile', icon: Eye, onClick: () => navigate(`${scoped.base}/students/${s.id}`) },
-                        ...(can('students.edit') ? [{ label: 'Edit student', icon: Pencil, onClick: () => { setEditing(s); setFormOpen(true); } }] : []),
+                        { label: 'View student details', icon: Eye, onClick: () => navigate(`${scoped.base}/students/${s.id}`) },
+                        { label: 'Application history', icon: History, onClick: () => navigate(`${scoped.base}/students/${s.id}#applications`) },
+                        ...(can('students.edit') && lk.student.get(s.id) ? [{ label: 'Edit student', icon: Pencil, onClick: () => { setEditing(lk.student.get(s.id)); setFormOpen(true); } }] : []),
                         ...(can('applications.create') ? [{ label: 'New application', icon: FilePlus2, onClick: () => setAppFor(s.id) }] : []),
                         ...(canRaiseRecordTasks(session) ? [{ label: 'Assign task or escalate', icon: ListChecks, onClick: () => setTaskFor(s) }] : []),
-                        ...(canDelete ? [{ label: 'Delete', icon: Trash2, onClick: () => remove(s), danger: true }] : []),
+                        ...(canDelete ? [{ label: 'Delete', icon: Trash2, onClick: () => void remove(s.id), danger: true }] : []),
                       ]}
                     />
                   </td>
                 </tr>
               ))}
             </Table>
-            <Pagination page={paged.page} pages={paged.pages} onPage={paged.setPage} total={rows.length} label="students" />
-          </>
+            <Pagination page={fl.page} pages={pages} onPage={fl.setPage} total={d?.total_students ?? 0} label="students" />
+          </div>
         )}
       </Card>
+      {fl.applied.priority && (
+        <p className="mt-2 text-xs text-ink-mute">Showing students with a “{priorityLabel(opts, fl.applied.priority === 'none' ? null : fl.applied.priority)}” application.</p>
+      )}
 
       {importing && <StudentImportDialog onClose={() => setImporting(false)} />}
-      <StudentForm open={formOpen} onClose={() => setFormOpen(false)} student={editing} onSaved={(id) => !editing && navigate(`${scoped.base}/students/${id}`)} />
+      <StudentForm open={formOpen} onClose={() => setFormOpen(false)} student={editing} onSaved={(id) => { void dash.reload(); if (!editing) navigate(`${scoped.base}/students/${id}`); }} />
       <ApplicationForm open={!!appFor} onClose={() => setAppFor(undefined)} studentId={appFor} onSaved={() => navigate(`${scoped.base}/applications`)} />
-      <RecordTaskModal open={!!taskFor} onClose={() => setTaskFor(null)} studentId={taskFor?.id} recordLabel={taskFor ? `Student · ${fullName(taskFor)}` : ''} />
+      <RecordTaskModal open={!!taskFor} onClose={() => setTaskFor(null)} studentId={taskFor?.id} recordLabel={taskFor ? `Student · ${taskFor.name}` : ''} />
     </>
   );
 }

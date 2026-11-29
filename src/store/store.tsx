@@ -471,6 +471,14 @@ function useStoreValue() {
       void insert('students', { ...s, id, createdAt: now() }, toRow({ ...s, id }));
       return id;
     },
+    /** As addStudent, but waits for the server, so documents can be uploaded for the new student straight away. */
+    async createStudent(s: Without<Student, 'id' | 'createdAt'>): Promise<{ id: ID; ok: boolean; partnerId: ID }> {
+      const id = newId();
+      const ok = await insert('students', { ...s, id, createdAt: now() }, toRow({ ...s, id }));
+      // The server may file the student under another record (e.g. "Direct"); documents must use the saved one.
+      const saved = ok ? await sb().from('students').select('partner_id').eq('id', id).maybeSingle() : null;
+      return { id, ok, partnerId: (saved?.data?.partner_id as ID | undefined) ?? s.partnerId };
+    },
     updateStudent(id: ID, patch: Partial<Student>) {
       void update('students', id, patch);
     },
@@ -562,15 +570,15 @@ function useStoreValue() {
     },
 
     // ---------- documents (private storage + metadata row)
-    async addDocument(input: { studentId: ID; type: DocType; file: File }) {
-      const student = db.students.find((s) => s.id === input.studentId);
+    async addDocument(input: { studentId: ID; type: DocType; file: File; name?: string; owner?: Pick<Student, 'id' | 'partnerId' | 'firstName' | 'lastName'> }) {
+      const student = input.owner ?? db.students.find((s) => s.id === input.studentId);
       if (!student) throw new Error('Unknown student');
       const prepared = await prepareUpload(input.file); // validates type by content, size and name
       const id = newId();
       const path = `${student.partnerId}/${student.id}/${id}.${prepared.ext}`;
       const up = await sb().storage.from(BUCKET).upload(path, input.file, { contentType: prepared.mime, upsert: false });
       if (up.error) throw new Error('Upload was rejected by the server.');
-      const row = { id, student_id: student.id, name: `${input.type} — ${student.firstName} ${student.lastName}`, type: input.type, file_name: prepared.safeName, size: input.file.size, storage_path: path };
+      const row = { id, student_id: student.id, name: input.name?.trim() || `${input.type} — ${student.firstName} ${student.lastName}`, type: input.type, file_name: prepared.safeName, size: input.file.size, storage_path: path };
       const res = await sb().from('documents').insert(row).select('*').single();
       if (res.error) {
         await sb().storage.from(BUCKET).remove([path]);

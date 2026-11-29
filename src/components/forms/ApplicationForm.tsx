@@ -8,6 +8,8 @@ import { useLookup, useScoped, useStore } from '../../store/store';
 import { checklistTemplate } from '../../data/seed';
 import type { Application, AppStatus } from '../../data/types';
 import { appStatusTone, countryFlag, fullName, money } from '../../lib/utils';
+import { OptionalDocumentsPicker } from '../AppFilesUI';
+import { uploadApplicationFile, type PendingFile } from '../../lib/appFiles';
 
 const isOpen = (a: Application) => a.status !== 'Visa Refused';
 const sameIntake = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -38,6 +40,8 @@ export function ApplicationForm({
   const [status, setStatus] = useState<AppStatus>('Pending Assessment');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  // Optional documents (0071), saved against the new application once it exists.
+  const [docs, setDocs] = useState<PendingFile[]>([]);
   const [existingFor, setExistingFor] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState<{ id: string; ref: string } | null>(null);
   // One id per creation attempt: a retried or double-clicked request reuses it, so the
@@ -57,6 +61,7 @@ export function ApplicationForm({
     const c = listsRef.current.courses.find((x) => x.id === courseId);
     const u = c && listsRef.current.universities.find((x) => x.id === c.universityId);
     setStudent(studentId ?? '');
+    setDocs([]);
     setCountry(u?.country ?? '');
     setUni(u?.id ?? '');
     setCourse(c?.id ?? '');
@@ -83,7 +88,7 @@ export function ApplicationForm({
   const intakeOptions = selectedCourse ? [...new Set([...selectedCourse.intakes, ...(intake ? [intake] : [])])] : [];
 
   const dirty =
-    student !== initial.current.student || uni !== initial.current.uni || course !== initial.current.course || intake !== initial.current.intake;
+    docs.length > 0 || student !== initial.current.student || uni !== initial.current.uni || course !== initial.current.course || intake !== initial.current.intake;
 
   const chooseStudent = (id: string) => {
     setStudent(id);
@@ -109,10 +114,19 @@ export function ApplicationForm({
       { studentId: student, partnerId: selectedStudent!.partnerId, universityId: uni, courseId: course, intake, status, checklist: checklistTemplate() },
       requestId.current,
     );
+    if (res.ok && docs.length) {
+      // Each file keeps its own request id, so a retry never stores it twice. A failed upload does not undo the application.
+      const failed: string[] = [];
+      for (const d of docs) {
+        try { await uploadApplicationFile(res.id, d, { source: 'application_form' }); } catch { failed.push(d.docName || d.file.name); }
+      }
+      if (failed.length) toast.error('Some documents were not uploaded', `${failed.join(', ')} — share them from the application's Messages.`);
+    }
     inFlight.current = false;
     setSaving(false);
     if (res.ok) {
-      toast.success('Application created', `${fullName(selectedStudent)} → ${selectedUni?.name}`);
+      toast.success('Application created', `${fullName(selectedStudent)} → ${selectedUni?.name}${docs.length ? ` · ${docs.length} document${docs.length === 1 ? '' : 's'}` : ''}`);
+      setDocs([]);
       requestId.current = crypto.randomUUID();
       onSaved?.(res.id);
       onClose();
@@ -249,6 +263,9 @@ export function ApplicationForm({
                 <option key={i}>{i}</option>
               ))}
             </Select>
+          </Field>
+          <Field label="Documents" className="sm:col-span-2" hint="Optional — passport, transcripts, test results… Saved with this application only.">
+            <OptionalDocumentsPicker value={docs} onChange={setDocs} />
           </Field>
           <Field label="Initial status" className="sm:col-span-2" hint={scoped.isAdmin ? undefined : 'SSI Admissions will review and progress the application.'}>
             <Select value={status} onChange={(e) => setStatus(e.target.value as AppStatus)}>

@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { supabase } from '../auth/auth';
 import { useStore } from './store';
 import ChatWindow from '../components/ApplicationChat';
+import { FILE_COLUMNS, uploadApplicationFile, type AppFile, type PendingFile } from '../lib/appFiles';
 
 export interface ChatSummary {
   unread: number;
@@ -23,6 +24,10 @@ export interface ChatMessage {
   body: string;
   clientId: string;
   createdAt: string;
+  /** Staff-only note (0071): never returned to agents. */
+  internal: boolean;
+  /** Document shared with this message (0071). */
+  file: AppFile | null;
 }
 export interface ChatContextInfo {
   id: string;
@@ -60,8 +65,10 @@ export interface ChatApi {
   inbox(opts: { search?: string; all?: boolean; limit?: number }): Promise<ChatInboxRow[]>;
   context(applicationId: string): Promise<ChatContextInfo>;
   messages(applicationId: string, opts: { before?: number; limit: number }): Promise<ChatMessage[]>;
-  send(applicationId: string, body: string, clientId: string): Promise<ChatMessage>;
+  send(applicationId: string, body: string, clientId: string, opts?: { internal?: boolean; fileId?: string | null }): Promise<ChatMessage>;
   markRead(applicationId: string, upto: number): Promise<void>;
+  /** Uploads a document for the application; returns its id, to send with a message. */
+  upload(applicationId: string, p: PendingFile, internal: boolean): Promise<string>;
   /** Calls back on any visible change or reconnection; returns an unsubscribe function. */
   subscribe(applicationId: string | null, onChange: () => void): () => void;
 }
@@ -69,6 +76,7 @@ export interface ChatApi {
 const toMessage = (r: Record<string, unknown>): ChatMessage => ({
   id: Number(r.id), applicationId: r.application_id as string, senderId: (r.sender_id as string) ?? null, senderName: r.sender_name as string,
   senderRole: r.sender_role as string, senderOrg: r.sender_org as string, body: r.body as string, clientId: r.client_id as string, createdAt: r.created_at as string,
+  internal: !!r.internal, file: (r.file as AppFile | null) ?? null,
 });
 
 const supabaseApi: ChatApi = {
@@ -95,16 +103,27 @@ const supabaseApi: ChatApi = {
     return data as ChatContextInfo;
   },
   async messages(applicationId, { before, limit }) {
-    let q = supabase!.from('application_messages').select('id, application_id, sender_id, sender_name, sender_role, sender_org, body, client_id, created_at').eq('application_id', applicationId);
+    let q = supabase!.from('application_messages').select(`id, application_id, sender_id, sender_name, sender_role, sender_org, body, client_id, created_at, internal, file_id, file:application_files(${FILE_COLUMNS})`).eq('application_id', applicationId);
     if (before) q = q.lt('id', before);
     const { data, error } = await q.order('id', { ascending: false }).limit(limit);
     if (error) throw error;
     return (data ?? []).map(toMessage);
   },
-  async send(applicationId, body, clientId) {
-    const { data, error } = await supabase!.rpc('send_application_message', { p_application: applicationId, p_body: body, p_client_id: clientId });
+  async send(applicationId, body, clientId, opts) {
+    const { data, error } = await supabase!.rpc('send_application_message', {
+      p_application: applicationId, p_body: body, p_client_id: clientId, p_internal: !!opts?.internal, p_file: opts?.fileId ?? null,
+    });
     if (error) throw error;
-    return toMessage(data as Record<string, unknown>);
+    const row = data as Record<string, unknown>;
+    // The attachment itself is read through its own access rule.
+    if (row.file_id) {
+      const { data: f } = await supabase!.from('application_files').select(FILE_COLUMNS).eq('id', row.file_id as string).maybeSingle();
+      row.file = f ?? null;
+    }
+    return toMessage(row);
+  },
+  upload(applicationId, p, internal) {
+    return uploadApplicationFile(applicationId, p, { internal, source: 'message' });
   },
   async markRead(applicationId, upto) {
     const { error } = await supabase!.rpc('mark_application_chat_read', { p_application: applicationId, p_upto: upto });

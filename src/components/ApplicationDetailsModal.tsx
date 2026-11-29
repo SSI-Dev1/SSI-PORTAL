@@ -12,6 +12,7 @@ import { ApplicationCommission } from './ApplicationCommission';
 import { supabase } from '../auth/auth';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from './RecordTaskModal';
 import { TrackingEditor } from './RecordsUI';
+import { ApplicationDocuments } from './AppFilesUI';
 import { useAppRecord, useFilterOptions } from '../lib/appRecords';
 import { ROLE_LABEL } from '../auth/roles';
 import type { UserRole } from '../data/types';
@@ -329,6 +330,9 @@ export function ApplicationDetailsModal({ app, onClose }: { app?: Application; o
             )}
 
             <ApplicationTracking applicationId={app.id} />
+
+            <ApplicationDocuments applicationId={app.id} studentName={fullName(student)} appRef={app.ref}
+              action={<ChatButton applicationId={app.id} label />} />
 
             {internal && canRaiseRecordTasks(session) && <RecordTaskHistory applicationId={app.id} rev={taskRev} />}
 

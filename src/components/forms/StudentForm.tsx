@@ -3,7 +3,9 @@ import { Button, Field, Input, Modal, Select } from '../ui';
 import { useToast } from '../feedback';
 import { useScoped, useStore } from '../../store/store';
 import { COUNTRIES, INTAKES } from '../../data/seed';
-import type { Student, StudyLevel } from '../../data/types';
+import type { DocType, Student, StudyLevel } from '../../data/types';
+import { OptionalDocumentsPicker } from '../AppFilesUI';
+import type { PendingFile } from '../../lib/appFiles';
 import { cn, countryFlag } from '../../lib/utils';
 
 type Draft = Omit<Student, 'id' | 'createdAt'>;
@@ -39,12 +41,16 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
   const [d, setD] = useState<Draft>(empty(scoped.partnerId ?? ''));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [step, setStep] = useState(0);
+  // Optional documents for a new student (saved in the student's Documents once the student exists).
+  const [docs, setDocs] = useState<PendingFile[]>([]);
+  const [saving, setSaving] = useState(false);
   const initial = useRef('');
 
   useEffect(() => {
     if (!open) return;
     const init = student ? { ...student } : empty(scoped.partnerId ?? '');
     initial.current = JSON.stringify(init);
+    setDocs([]);
     setD(init);
     setErrors({});
     setStep(0);
@@ -67,16 +73,32 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
     return !Object.keys(e).length;
   };
 
-  const save = () => {
+  const save = async () => {
     if (!validate()) return toast.error('Please fix the highlighted fields');
+    if (saving) return;
     if (student) {
       actions.updateStudent(student.id, d);
       toast.success('Student updated', `${d.firstName} ${d.lastName}'s profile was saved.`);
       onSaved?.(student.id);
-    } else {
+    } else if (!docs.length) {
       const id = actions.addStudent(d);
       toast.success('Student added', `${d.firstName} ${d.lastName} is now in your directory.`);
       onSaved?.(id);
+    } else {
+      setSaving(true);
+      const r = await actions.createStudent(d);
+      if (!r.ok) { setSaving(false); return; } // the store already showed why; the form keeps everything typed
+      const owner = { id: r.id, partnerId: r.partnerId, firstName: d.firstName, lastName: d.lastName };
+      const failed: string[] = [];
+      for (const doc of docs) {
+        try {
+          await actions.addDocument({ studentId: r.id, type: doc.docType as DocType, file: doc.file, name: doc.docName, owner });
+        } catch { failed.push(doc.docName || doc.file.name); }
+      }
+      setSaving(false);
+      toast.success('Student added', `${d.firstName} ${d.lastName} is now in your directory${docs.length - failed.length ? ` with ${docs.length - failed.length} document${docs.length - failed.length === 1 ? '' : 's'}` : ''}.`);
+      if (failed.length) toast.error('Some documents were not uploaded', `${failed.join(', ')} — upload them from the student's Documents tab.`);
+      onSaved?.(r.id);
     }
     onClose();
   };
@@ -85,7 +107,7 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
 
   return (
     <Modal
-      dirty={JSON.stringify(d) !== initial.current}
+      dirty={docs.length > 0 || JSON.stringify(d) !== initial.current}
       open={open}
       onClose={onClose}
       size="lg"
@@ -101,7 +123,7 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
               Continue
             </Button>
           ) : (
-            <Button onClick={save}>{student ? 'Save changes' : 'Add student'}</Button>
+            <Button onClick={() => void save()} loading={saving}>{student ? 'Save changes' : 'Add student'}</Button>
           )}
         </>
       }
@@ -237,6 +259,13 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
                 <option key={s}>{s}</option>
               ))}
             </Select>
+          </Field>
+        </div>
+      )}
+      {step === 2 && !student && (
+        <div className="mt-5">
+          <Field label="Student documents" hint="Optional — add them now or later from the student's Documents tab.">
+            <OptionalDocumentsPicker value={docs} onChange={setDocs} />
           </Field>
         </div>
       )}

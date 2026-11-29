@@ -36,6 +36,8 @@ import { StudentActivityCard } from '../../components/StudentActivity';
 import { UniversityPreferencesCard } from '../../components/StudentPreferences';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { PriorityBadge, SheetApplicationModal, TrackingBadge } from '../../components/RecordsUI';
+import { AttachmentCard } from '../../components/AppFilesUI';
+import { useApplicationFiles } from '../../lib/appFiles';
 import { priorityLabel, trackingLabel, useApplicationDashboard, useFilterOptions, useTrackingLog, type AppRecord, type TrackingKind } from '../../lib/appRecords';
 
 type Tab = 'overview' | 'applications' | 'documents';
@@ -340,6 +342,8 @@ export default function StudentProfile() {
         </Card>
       )}
 
+      {tab === 'documents' && <StudentApplicationFiles studentId={s.id} studentName={fullName(s)} refs={new Map(records.filter((r) => r.application_id).map((r) => [r.application_id!, `${r.application_ref ?? ''} · ${r.university ?? ''}`]))} />}
+
       <StudentForm open={edit} onClose={() => setEdit(false)} student={s} />
       <ApplicationForm open={newApp} onClose={() => setNewApp(false)} studentId={s.id} onSaved={(aid) => { setTab('applications'); setOpenApp(aid); }} />
       <DocumentUpload open={upload} onClose={() => { setUpload(false); }} studentId={s.id} />
@@ -358,5 +362,28 @@ function Detail({ icon: Icon, label, value, wide }: { icon: typeof User; label: 
       </dt>
       <dd className="mt-0.5 text-sm font-medium text-heading">{value}</dd>
     </div>
+  );
+}
+
+/** Documents shared on this student's applications (0071), grouped by application so they never mix. */
+function StudentApplicationFiles({ studentId, studentName, refs }: { studentId: string; studentName: string; refs: Map<string, string> }) {
+  const { rows } = useApplicationFiles({ studentId });
+  if (!rows || rows.length === 0) return null;
+  const groups = new Map<string, typeof rows>();
+  rows.forEach((f) => groups.set(f.application_id, [...(groups.get(f.application_id) ?? []), f]));
+  return (
+    <Card className="mt-6">
+      <CardHeader title="Application documents" subtitle="Shared in each application's messages or added with the application" />
+      <div className="space-y-5 px-5 pb-5">
+        {[...groups.entries()].map(([appId, files]) => (
+          <div key={appId}>
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-mute">{refs.get(appId) ?? 'Application'}</h4>
+            <div className="grid gap-2 md:grid-cols-2">
+              {files.map((f) => <AttachmentCard key={f.id} file={f} studentName={studentName} appRef={refs.get(appId)?.split(' · ')[0] || null} />)}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }

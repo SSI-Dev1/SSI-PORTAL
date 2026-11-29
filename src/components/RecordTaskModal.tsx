@@ -10,6 +10,8 @@ import { useToast } from './feedback';
 import { supabase } from '../auth/auth';
 import { companyDate, fmtDay } from '../data/hr';
 import { cn } from '../lib/utils';
+import { OptionalDocumentsPicker } from './AppFilesUI';
+import { uploadApplicationFile, type PendingFile } from '../lib/appFiles';
 
 type Mode = 'task' | 'escalation';
 type Priority = 'High' | 'Medium' | 'Normal';
@@ -40,13 +42,15 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
   const [people, setPeople] = useState<Person[] | null>(null);
   const [f, setF] = useState<Form>(blank);
   const [busy, setBusy] = useState(false);
+  // Supporting documents of an application escalation (0071): stored with the application, staff only.
+  const [docs, setDocs] = useState<PendingFile[]>([]);
   const [error, setError] = useState('');
   const [owner, setOwner] = useState<string | null>(null);
   const requestId = useRef(crypto.randomUUID());
 
   useEffect(() => {
     if (!open) return;
-    setMode(initialMode); setF(blank()); setError(''); requestId.current = crypto.randomUUID();
+    setMode(initialMode); setF(blank()); setDocs([]); setError(''); requestId.current = crypto.randomUUID();
     if (!supabase) { setPeople([]); return; }
     let alive = true;
     setPeople(null);
@@ -76,13 +80,20 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
   const submit = async () => {
     if (!valid || busy || !supabase) return;
     setBusy(true);
-    const { error: e } = await supabase.rpc('create_record_task', {
+    const { data: taskId, error: e } = await supabase.rpc('create_record_task', {
       p_category: mode, ...refArgs({ studentId, applicationId, agencyId, linkedinId, clientId }),
       p_title: f.title.trim(), p_description: f.description.trim() || null, p_assignee: f.to, p_priority: f.priority, p_due: f.due,
       p_notes: f.notes.trim() || null, p_reason: mode === 'escalation' ? f.reason.trim() : null, p_request: requestId.current,
     });
+    if (e) { setBusy(false); setError(e.message || 'Not saved'); return; } // keep everything typed
+    let failed = 0;
+    if (mode === 'escalation' && applicationId && docs.length) {
+      for (const d of docs) {
+        try { await uploadApplicationFile(applicationId, d, { internal: true, source: 'escalation', taskId: taskId as string }); } catch { failed++; }
+      }
+      if (failed) toast.error('Some documents were not uploaded', 'The escalation was sent. Add the documents in the application\'s internal notes.');
+    }
     setBusy(false);
-    if (e) { setError(e.message || 'Not saved'); return; } // keep everything typed
     const who = list.find((p) => p.id === f.to)?.full_name ?? 'the employee';
     toast.success(mode === 'task' ? 'Task assigned' : 'Escalated', `${who} sees it in My Assigned Tasks · due ${fmtDay(f.due)}.`);
     onSaved?.();
@@ -132,6 +143,11 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
         {mode === 'escalation' && (
           <Field label="Escalation reason" required className="sm:col-span-2" hint={f.reason && f.reason.trim().length < 10 ? 'At least 10 characters' : 'Why this needs a manager'}>
             <Textarea rows={2} maxLength={2000} value={f.reason} onChange={(e) => set('reason', e.target.value)} />
+          </Field>
+        )}
+        {mode === 'escalation' && applicationId && (
+          <Field label="Supporting documents" className="sm:col-span-2" hint="Optional · kept with this application, visible to SSI GLOBAL staff only">
+            <OptionalDocumentsPicker compact value={docs} onChange={setDocs} max={5} />
           </Field>
         )}
         <Field label="Case context" className="sm:col-span-2">

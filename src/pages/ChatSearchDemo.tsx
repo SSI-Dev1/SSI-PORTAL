@@ -2,6 +2,7 @@
 // Course Search fed from memory, so the UI can be checked without signing in. Search rows and
 // options were exported from a local database by the real search_courses() and
 // course_search_facets(); the small filter below is a stand-in, and the SQL tests cover the engine.
+import type { AppFile } from '../lib/appFiles';
 import { useMemo, useRef, useState } from 'react';
 import Applications from './shared/Applications';
 import Messages from './shared/Messages';
@@ -47,6 +48,7 @@ const APPS = ['app-1', 'app-2'];
 
 function useFakeChat() {
   const msgs = useRef<ChatMessage[]>([]);
+  const files = useRef<Record<string, AppFile>>({});
   const nextId = useRef(1);
   const readUpto = useRef<Record<string, number>>({});
   const theirRead = useRef(0);
@@ -54,13 +56,19 @@ function useFakeChat() {
   const listeners = useRef(new Set<() => void>());
   const emit = () => listeners.current.forEach((l) => l());
   const add = (applicationId: string, senderId: string, senderName: string, senderRole: string, senderOrg: string, body: string, clientId: string = crypto.randomUUID()) => {
-    const m: ChatMessage = { id: nextId.current++, applicationId, senderId, senderName, senderRole, senderOrg, body, clientId, createdAt: new Date().toISOString() };
+    const m: ChatMessage = { id: nextId.current++, applicationId, senderId, senderName, senderRole, senderOrg, body, clientId, createdAt: new Date().toISOString(), internal: false, file: null };
     msgs.current.push(m);
     return m;
   };
   if (!msgs.current.length) {
     add('app-1', 'p', 'Meera Krishnan', 'partner_admin', 'Horizon Edu', 'Why is the assessment still pending?');
     add('app-1', 'p', 'Meera Krishnan', 'partner_admin', 'Horizon Edu', 'The student has sent all documents.\nPassport and transcripts are uploaded.');
+    const t = add('app-1', 'p', 'Meera Krishnan', 'partner_admin', 'Horizon Edu', 'Final year transcript attached.');
+    t.file = { id: 'demo-f1', application_id: 'app-1', student_id: 'demo-s', doc_name: 'Academic Transcript', doc_type: 'Academic Transcript', description: 'Final year marks (sample)',
+      file_name: 'transcript.pdf', size: 245000, mime: 'application/pdf', storage_path: 'demo/f1', internal: false, source: 'message',
+      uploader_name: 'Meera Krishnan', uploader_role: 'partner_admin', uploader_org: 'Horizon Edu', created_at: new Date().toISOString() };
+    const n = add('app-1', 'demo-staff', 'Sample Staff', 'application_manager', 'SSI GLOBAL', 'Internal: check the transcript against the offer conditions (sample).');
+    n.internal = true;
   }
   const api: ChatApi = {
     async summaries() {
@@ -91,12 +99,22 @@ function useFakeChat() {
     async messages(id, { before, limit }) {
       return msgs.current.filter((m) => m.applicationId === id && (!before || m.id < before)).sort((a, b) => b.id - a.id).slice(0, limit);
     },
-    async send(id, body, clientId) {
+    async upload(id, p, internal) {
+      const fid = crypto.randomUUID();
+      files.current[fid] = { id: fid, application_id: id, student_id: 'demo-s', doc_name: p.docName || p.docType, doc_type: p.docType, description: p.description || null,
+        file_name: p.file.name, size: p.file.size, mime: p.file.type, storage_path: `demo/${fid}`, internal, source: 'message',
+        uploader_name: 'Demo Admin', uploader_role: 'super_admin', uploader_org: 'SSI GLOBAL', created_at: new Date().toISOString() };
+      return fid;
+    },
+    async send(id, body, clientId, opts) {
       await new Promise((r) => setTimeout(r, 400));
       if (fail.current) throw new Error('network');
       const old = msgs.current.find((m) => m.clientId === clientId);
       if (old) return old;
-      const m = add(id, ME, 'Demo Admin', 'super_admin', 'SSI GLOBAL', body, clientId);
+      const file = opts?.fileId ? { ...files.current[opts.fileId], internal: !!opts.internal } : null;
+      const m = add(id, ME, 'Demo Admin', 'super_admin', 'SSI GLOBAL', body || file?.doc_name || '', clientId);
+      m.internal = !!opts?.internal;
+      m.file = file;
       readUpto.current[id] = m.id;
       emit();
       return m;

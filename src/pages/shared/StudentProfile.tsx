@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { supabase } from '../../auth/auth';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   BookOpen,
@@ -20,12 +20,12 @@ import {
   User,
   Wallet,
 } from 'lucide-react';
-import { Avatar, Badge, Button, Card, CardHeader, EmptyState, Progress, Tabs } from '../../components/ui';
+import { Avatar, Badge, Button, Card, CardHeader, EmptyState, Tabs } from '../../components/ui';
 import { useConfirm, useToast } from '../../components/feedback';
 import { StudentForm } from '../../components/forms/StudentForm';
 import { ApplicationForm } from '../../components/forms/ApplicationForm';
 import { DocumentUpload } from '../../components/forms/DocumentUpload';
-import { ApplicationDetailsModal, StatusBadge, stageProgress } from '../../components/ApplicationDetailsModal';
+import { ApplicationDetailsModal } from '../../components/ApplicationDetailsModal';
 import { ChatButton } from '../../components/ApplicationChat';
 import { useLookup, useScoped, useStore } from '../../store/store';
 import { countryFlag, fileSize, formatDate, fullName, timeAgo } from '../../lib/utils';
@@ -35,6 +35,8 @@ import { partnerCan } from '../../auth/roles';
 import { StudentActivityCard } from '../../components/StudentActivity';
 import { UniversityPreferencesCard } from '../../components/StudentPreferences';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
+import { PriorityBadge, SheetApplicationModal, TrackingBadge } from '../../components/RecordsUI';
+import { priorityLabel, trackingLabel, useApplicationDashboard, useFilterOptions, useTrackingLog, type AppRecord, type TrackingKind } from '../../lib/appRecords';
 
 type Tab = 'overview' | 'applications' | 'documents';
 
@@ -42,11 +44,20 @@ export default function StudentProfile() {
   const { id } = useParams();
   const scoped = useScoped();
   const lk = useLookup();
-  const { actions, session, canDelete } = useStore();
+  const { actions, session, canDelete, db } = useStore();
   const navigate = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
-  const [tab, setTab] = useState<Tab>('overview');
+  const location = useLocation();
+  const [tab, setTab] = useState<Tab>(() => (['applications', 'documents'].includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : 'overview'));
+  useEffect(() => { const h = location.hash.slice(1); if (h === 'applications' || h === 'documents') setTab(h); }, [location.hash]);
+  // Every application of this student — CRM and imported — with offer, fee, visa and priority (0070).
+  const recs = useApplicationDashboard({ student: id ?? '' }, 1, 200);
+  const records = recs.data?.rows ?? [];
+  const { opts } = useFilterOptions();
+  const [sheet, setSheet] = useState<AppRecord | null>(null);
+  const staffView = session?.role !== 'client';
+  const log = useTrackingLog(id, staffView);
   const [edit, setEdit] = useState(false);
   const [newApp, setNewApp] = useState(false);
   const [upload, setUpload] = useState(false);
@@ -148,7 +159,7 @@ export default function StudentProfile() {
         onChange={setTab}
         tabs={[
           { value: 'overview', label: 'Overview' },
-          { value: 'applications', label: 'Applications', count: apps.length },
+          { value: 'applications', label: 'Applications', count: recs.data ? records.length : apps.length },
           { value: 'documents', label: 'Documents', count: docs.length },
         ]}
       />
@@ -208,14 +219,15 @@ export default function StudentProfile() {
             <Card>
               <CardHeader title="Applications" action={<button className="text-xs font-semibold text-rust hover:underline" onClick={() => setTab('applications')}>View all</button>} />
               <div className="space-y-3 p-5">
-                {apps.length === 0 && <p className="text-sm text-ink-mute">No applications yet.</p>}
-                {apps.slice(0, 3).map((a) => (
-                  <button key={a.id} type="button" onClick={() => setOpenApp(a.id)} className="w-full rounded-xl border border-line p-3 text-left transition hover:border-brand-200 hover:bg-brand-50/30">
+                {records.length === 0 && <p className="text-sm text-ink-mute">No applications yet.</p>}
+                {records.slice(0, 3).map((r) => (
+                  <button key={r.record_id} type="button" onClick={() => (r.application_id ? setOpenApp(r.application_id) : setSheet(r))}
+                    className="w-full rounded-xl border border-line p-3 text-left transition hover:border-brand-200 hover:bg-brand-50/30">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-semibold text-heading">{lk.university.get(a.universityId)?.name}</span>
-                      <StatusBadge status={a.status} />
+                      <span className="truncate text-sm font-semibold text-heading">{r.university ?? '—'}</span>
+                      <TrackingBadge kind="stage" code={r.stage} />
                     </div>
-                    <Progress value={stageProgress(a.status)} className="mt-2.5" />
+                    <div className="mt-1.5 flex flex-wrap gap-1"><TrackingBadge kind="offer" code={r.offer} /><TrackingBadge kind="visa" code={r.visa} /></div>
                   </button>
                 ))}
               </div>
@@ -232,37 +244,67 @@ export default function StudentProfile() {
           </div>
           {session?.role !== 'client' && <UniversityPreferencesCard studentId={s.id} conflict={s.priorityConflict} />}
           {session?.role !== 'client' && <StudentActivityCard studentId={s.id} apps={apps} />}
+          {staffView && (
+            <Card className="lg:col-span-3">
+              <CardHeader title="Application tracking history" subtitle="Priority, offer, current status, fee payment and visa changes, newest first" />
+              <div className="px-5 pb-5">
+                {log === null ? <p className="text-sm text-ink-mute" role="status">Loading…</p> : log.length === 0 ? <p className="text-sm text-ink-mute">No changes recorded yet.</p> : (
+                  <ul className="divide-y divide-line text-sm">
+                    {log.map((l) => {
+                      const r = records.find((x) => x.record_id === l.record_id);
+                      const name = (v: string | null) => (v == null ? 'Not recorded' : l.field === 'priority' ? priorityLabel(opts, v) : trackingLabel(l.field as TrackingKind, v) ?? v);
+                      const field = { priority: 'Priority', offer: 'Offer status', current: 'Current status', fee: 'Fee payment', visa: 'Visa status', stage: 'Application status' }[l.field] ?? l.field;
+                      return (
+                        <li key={l.id} className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-center sm:gap-3">
+                          <span className="w-40 shrink-0 text-xs text-ink-mute">{formatDate(l.changed_at)} · {timeAgo(l.changed_at)}</span>
+                          <span className="min-w-0 flex-1 text-heading"><b>{field}</b>: {name(l.old_value)} → {name(l.new_value)}
+                            <span className="text-ink-mute"> · {r?.university ?? 'application'}</span></span>
+                          <span className="text-xs text-ink-soft">{db.staff.find((x) => x.id === l.changed_by)?.fullName ?? ''}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </Card>
+          )}
           <RecordTaskModal open={taskOpen} onClose={() => setTaskOpen(false)} studentId={s.id} recordLabel={`Student · ${fullName(s)}`} onSaved={() => setTaskRev((n) => n + 1)} />
         </div>
       )}
 
       {tab === 'applications' && (
         <Card>
-          {apps.length === 0 ? (
-            <EmptyState icon={FilePlus2} title="No applications yet" description="Create the first application for this student." action={<Button icon={FilePlus2} onClick={() => setNewApp(true)}>New Application</Button>} />
+          {records.length === 0 && apps.length === 0 ? (
+            <EmptyState icon={FilePlus2} title="No applications yet" description="Create the first application for this student."
+              action={partnerCan(session, 'applications.create') ? <Button icon={FilePlus2} onClick={() => setNewApp(true)}>New Application</Button> : undefined} />
           ) : (
             <div className="divide-y divide-line">
-              {apps.map((a) => {
-                const uni = lk.university.get(a.universityId);
-                return (
-                  <div key={a.id} className="flex items-center gap-2 pr-4 transition hover:bg-brand-50/30">
-                  <button type="button" onClick={() => setOpenApp(a.id)} className="flex min-w-0 flex-1 flex-col gap-3 p-5 text-left sm:flex-row sm:items-center">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-canvas text-xl">{countryFlag[uni?.country ?? '']}</span>
+              {records.map((r) => (
+                <div key={r.record_id} className="flex items-center gap-2 pr-4 transition hover:bg-brand-50/30">
+                  <button type="button" onClick={() => (r.application_id ? setOpenApp(r.application_id) : setSheet(r))}
+                    className="flex min-w-0 flex-1 flex-col gap-3 p-5 text-left lg:flex-row lg:items-center">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-canvas text-xl">{countryFlag[r.country ?? ''] ?? '🎓'}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="block font-semibold text-heading">{lk.course.get(a.courseId)?.name}</span>
+                      <span className="block font-semibold text-heading">{r.programme ?? 'Programme not recorded'}</span>
                       <span className="block text-sm text-ink-soft">
-                        {uni?.name} · {a.intake} · {a.ref}
+                        {r.university ?? '—'} · {r.intake ?? 'intake —'} · {r.application_ref ?? 'Imported application'}
+                      </span>
+                      <span className="mt-1.5 flex flex-wrap gap-1">
+                        <PriorityBadge opts={opts} code={r.priority} />
+                        <TrackingBadge kind="offer" code={r.offer} />
+                        <TrackingBadge kind="current" code={r.current_status} />
+                        <TrackingBadge kind="fee" code={r.fee} />
+                        <TrackingBadge kind="visa" code={r.visa} />
                       </span>
                     </span>
-                    <span className="w-full sm:w-48">
-                      <Progress value={stageProgress(a.status)} />
+                    <span className="flex shrink-0 flex-col items-start gap-1 lg:items-end">
+                      <TrackingBadge kind="stage" code={r.stage} />
+                      <span className="text-[11px] text-ink-mute">{r.status_label}</span>
                     </span>
-                    <StatusBadge status={a.status} />
                   </button>
-                  <ChatButton applicationId={a.id} />
-                  </div>
-                );
-              })}
+                  {r.application_id && <ChatButton applicationId={r.application_id} />}
+                </div>
+              ))}
             </div>
           )}
         </Card>
@@ -302,6 +344,7 @@ export default function StudentProfile() {
       <ApplicationForm open={newApp} onClose={() => setNewApp(false)} studentId={s.id} onSaved={(aid) => { setTab('applications'); setOpenApp(aid); }} />
       <DocumentUpload open={upload} onClose={() => { setUpload(false); }} studentId={s.id} />
       <ApplicationDetailsModal app={scoped.applications.find((a) => a.id === openApp)} onClose={() => setOpenApp(undefined)} />
+      <SheetApplicationModal record={sheet} opts={opts} base={scoped.base} onClose={() => setSheet(null)} onSaved={() => void recs.reload()} />
     </>
   );
 }

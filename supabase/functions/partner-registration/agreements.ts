@@ -421,6 +421,9 @@ export async function staffAgreementAction(admin: SupabaseClient, user: Supabase
     }
     if (action === 'annexure_upload_url') return await uploadUrl(`${regId}/agreement`);
     const { bytes, pages } = await takeUpload(`${regId}/agreement`);
+    // Annexure A is the commission schedule; the MOU itself would be appended to the MOU (a doubled document).
+    const { data: same } = await admin.from('agreement_templates').select('id').eq('sha256', await sha256(bytes)).limit(1);
+    if (same?.length) throw new AgreementFail(422, 'This file is the MOU template itself. Upload Annexure A (the commission rates), not the agreement.');
     await admin.from('registration_agreements').upsert({ registration_id: regId }, { onConflict: 'registration_id', ignoreDuplicates: true });
     const file = await storeFile(admin, regId, 'annexure', bytes, { name: safeFileName(String(body.name ?? 'annexure-a.pdf')), pages, by: me });
     await supersede(admin, regId, 'annexure', String(file.id));

@@ -594,7 +594,7 @@ function AgreementStep({ token, signer, onState, mode, beforeSign }: {
           </div>
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"><PenLine className="h-3.5 w-3.5" />Signature Required</span>
         </div>
-        <iframe title="Partnership Agreement preview" src={a.previewUrl} className="hidden h-[70vh] w-full bg-white sm:block" />
+        <PdfFrame title="Partnership Agreement preview" url={a.previewUrl} className="hidden h-[70vh] w-full bg-white sm:block" />
         <div className="flex flex-wrap gap-2 p-4">
           <a href={a.downloadUrl} className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-brand to-rust px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:opacity-95"><Download className="h-4 w-4" />Download Agreement</a>
           <a href={a.previewUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold text-heading hover:bg-canvas"><ExternalLink className="h-4 w-4" />Open full agreement</a>
@@ -670,4 +670,27 @@ export function AgreementDelivery() {
       </main>
     </div>
   );
+}
+
+/** A PDF from a short-lived Storage link, shown from a local blob: URL (the page's security policy only frames 'self' / blob:). */
+function PdfFrame({ url, title, className }: { url: string; title: string; className?: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    let made: string | null = null;
+    setSrc(null); setFailed(false);
+    fetch(url)
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+      .then((b) => {
+        if (!alive) return;
+        made = URL.createObjectURL(new Blob([b], { type: 'application/pdf' }));
+        setSrc(made);
+      })
+      .catch(() => alive && setFailed(true));
+    return () => { alive = false; if (made) URL.revokeObjectURL(made); };
+  }, [url]);
+  if (failed) return <div className={cn(className, 'grid place-items-center p-6 text-sm text-ink-mute')}>The preview could not be shown here. Use “Open full agreement”.</div>;
+  if (!src) return <div className={cn(className, 'animate-pulse bg-canvas')} aria-busy="true" />;
+  return <iframe title={title} src={src} className={className} />;
 }

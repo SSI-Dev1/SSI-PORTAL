@@ -36,6 +36,8 @@ function contentSecurityPolicy(supabaseUrl: string): Plugin {
           `script-src 'self' ${analyticsScript} ${hashes.join(' ')}`.trim(),
           "style-src 'self'",
           `img-src 'self' data: blob:${storage}`,
+          // The MOU preview: the PDF is fetched from Storage and shown from a blob: URL.
+          "frame-src 'self' blob:",
           "font-src 'self'",
           `connect-src 'self'${api} ${analyticsReport}`,
           "object-src 'none'",

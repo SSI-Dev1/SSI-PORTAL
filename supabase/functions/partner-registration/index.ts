@@ -101,7 +101,8 @@ Deno.serve(async (req) => {
     }
 
     // ---------------------------------------------------------------- public actions
-    if (!['load', 'save', 'upload_url', 'attach_file', 'send_code', 'verify_code', 'submit', 'agreement', 'agreement_upload_url', 'attach_agreement', 'remove_agreement'].includes(action)) {
+    if (!['load', 'save', 'upload_url', 'attach_file', 'send_code', 'verify_code', 'submit', 'agreement', 'agreement_upload_url', 'attach_agreement', 'remove_agreement',
+         'signature_upload_url', 'sign_agreement'].includes(action)) {
       throw new Fail(400, 'Unknown request.');
     }
     // An address that tried more than 20 unknown links in the last hour is refused (guessing).
@@ -120,7 +121,8 @@ Deno.serve(async (req) => {
     const id = String(state.id);
     await limit(`link:${id}:${action}`, action === 'save' ? 240 : 60, 10);
 
-    if (['agreement', 'agreement_upload_url', 'attach_agreement', 'remove_agreement'].includes(action)) {
+    if (['agreement', 'agreement_upload_url', 'attach_agreement', 'remove_agreement',
+         'signature_upload_url', 'sign_agreement'].includes(action)) {
       return json(200, await publicAgreementAction(admin, action, body, state), origin);
     }
 

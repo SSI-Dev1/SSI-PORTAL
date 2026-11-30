@@ -66,11 +66,11 @@ grant all on t to authenticated;
 \echo '== TEST 1 / 2 / 4: PSO 1 on an application of their own client'
 begin; select pg_temp.act_as(:ps1);
 -- 0077: applications are assigned / escalated to the application desk (PSOs, Senior IRM, Admin) as well.
-select pg_temp.check((select count(*) from public.record_task_people(null, 'psa1') where kind = 'assign' and full_name in ('Arun Applications', 'Bina Applications')) = 2,
-  'Assign To: own team (Bina) and eligible Application Team (Arun)');
-select pg_temp.check(not exists (select 1 from public.record_task_people(null, 'psa1') x where x.kind = 'escalate' and x.id not in (select d.id from public.application_desk() d))
-  and exists (select 1 from public.record_task_people(null, 'psa1') where kind = 'escalate' and level = 99),
-  'Escalate To (application): the application desk only, Admin included');
+-- 0079: strict hierarchy — Assign to direct reports only, Escalate to the next level (the reporting manager) only.
+select pg_temp.check((select string_agg(full_name, ',' order by full_name) from public.record_task_people(null, 'psa1') where kind = 'assign') = 'Bina Applications',
+  'Assign To: only the Application Executive reporting to me (Bina), not Arun outside my line');
+select pg_temp.check((select string_agg(id::text || ':' || level, ',') from public.record_task_people(null, 'psa1') where kind = 'escalate') = :mgr || ':1',
+  'Escalate To: my reporting manager only (no skipping to Super Admin)');
 select pg_temp.check(not exists (select 1 from public.record_task_people(null, 'psa1') where kind = 'escalate' and id in (:po::uuid, :app::uuid, :app2::uuid)), 'no unrelated or junior people as escalation recipients');
 -- 0072: every Applications department may assign / escalate on the applications it can see.
 select pg_temp.check((select count(*) from public.record_task_people(null, 'psa9')) > 0, 'another officer''s application: choices too since 0072');
@@ -80,7 +80,7 @@ insert into t select 'a2', public.create_record_task('task', null, 'psa1', 'Foll
   public.company_today() + 2, 'see chat', null, '22222222-2222-4222-8222-222222222222');
 select pg_temp.check((select count(distinct id) from t) = 1, 'double click / retry saves one task');
 select pg_temp.check((select category = 'task' and application_id = 'psa1' and student_id = 'pss1' and assigned_by = :ps1::uuid and assigned_to = :app2::uuid
-  and status = 'Not Started' and related like 'Application %' from public.tasks where id = (select id from t where k = 'a')), 'linked to the application and its student; assigner and assignee recorded');
+  and status = 'Assigned' and related like 'Application %' from public.tasks where id = (select id from t where k = 'a')), 'linked to the application and its student; assigner and assignee recorded');
 select pg_temp.check((select assigned_to = :app::uuid from public.applications where id = 'psa1'), 'TEST 12: Application Assigned staff unchanged');
 select pg_temp.check((select count(*) from public.work_activities where employee_id = :ps1::uuid and activity_type = 'task_assigned' and entity_id = (select id from t where k = 'a')) = 1
   and (select count(*) from public.work_activities where employee_id = :ps1::uuid and activity_type in ('task_completed', 'escalation_resolved') and entity_id = (select id from t where k = 'a')) = 0,
@@ -112,28 +112,31 @@ select pg_temp.check((select count(*) from public.work_activities where employee
 
 \echo '== TEST 3 / 9: manager assigns to the team and escalates to the Super Admin'
 select pg_temp.check(public.create_record_task('task', null, 'psa3', 'Check offer conditions', null, :ps1::uuid, 'Medium', public.company_today(), null, null, null) is not null, 'manager -> PSO in the team');
-select pg_temp.check(public.create_record_task('task', null, 'psa3', 'Process deposit', null, :app2::uuid, 'Medium', public.company_today(), null, null, null) is not null, 'manager -> Application Team member two levels down');
-select pg_temp.check(public.create_record_task('escalation', null, 'psa3', 'Fee waiver decision', null, :super::uuid, 'High', public.company_today(), null, 'Needs a director decision on the fee waiver', null) is not null, 'manager escalates to Super Admin');
+select pg_temp.denied($$select public.create_record_task('task', null, 'psa3', 'Process deposit', null, 'd0000000-0000-4000-8000-0000000004a1'::uuid, 'Medium', public.company_today(), null, null, null)$$,
+  '0079: no skipping a level down (manager -> Application Executive two levels down)', '%report directly%');
+select pg_temp.check((select reporting_manager_id is null from public.employees where id = :mgr), 'fixture: the manager has no one above');
+select pg_temp.denied($$select public.create_record_task('escalation', null, 'psa3', 'Fee waiver decision', null, '00000000-0000-0000-0000-0000000000a1'::uuid, 'High', public.company_today(), null, 'Needs a director decision on the fee waiver', null)$$,
+  '0079: top of the line cannot escalate to an unrelated Super Admin', '%next level%');
 
 \echo '== TEST 11: refused by the backend'
 select pg_temp.act_as(:ps1);
-select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, 'd0000000-0000-4000-8000-0000000004a2'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'unrelated employee', '%team%');
-select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f3'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'manager''s other report (not mine)', '%team%');
-select pg_temp.denied($$select public.create_record_task('escalation', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f3'::uuid, 'Normal', public.company_today(), null, 'a long enough reason', null)$$, 'escalation outside the application desk (0077)', '%Partner Success Officer%');
+select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, 'd0000000-0000-4000-8000-0000000004a2'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'unrelated employee', '%report directly%');
+select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f3'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'manager''s other report (not mine)', '%report directly%');
+select pg_temp.denied($$select public.create_record_task('escalation', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f3'::uuid, 'Normal', public.company_today(), null, 'a long enough reason', null)$$, 'escalation outside the reporting line', '%next level%');
 -- 0072: another officer's application and student are now allowed (every Applications department assigns and escalates).
 select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, 'd0000000-0000-4000-8000-0000000004a1'::uuid, 'Normal', public.company_today() - 1, null, null, null)$$, 'due date in the past', '%past%');
 select pg_temp.denied($$select public.create_record_task('escalation', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f2'::uuid, 'Normal', public.company_today(), null, 'short', null)$$, 'escalation needs a real reason', '%reason%');
-select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f5'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'not to yourself', '%team%');
+select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f5'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'not to yourself', '%report directly%');
 
 \echo '== TEST 14: students'
 select pg_temp.check(public.create_record_task('task', 'pss1', null, 'Collect qualification documents', null, :app2::uuid, 'Normal', public.company_today() + 1, null, null, null) is not null, 'task from a student of my client');
 select pg_temp.check((select count(*) from public.tasks where student_id = 'pss1' and category is not null) >= 2, 'student task history (student + its applications)');
 rollback;
 
-\echo '== TEST 10: Super Admin assigns to any active employee; partners cannot'
+\echo '== TEST 10 (0079): Super Admin follows its place in the hierarchy; partners cannot'
 begin; select pg_temp.act_as(:super);
-select pg_temp.check(exists (select 1 from public.record_task_people(null, 'psa9') where kind = 'assign' and id = :nonapp::uuid), 'Super Admin sees every active employee');
-select pg_temp.check(public.create_record_task('task', 'pss9', null, 'Review file', null, :nonapp::uuid, 'Normal', public.company_today(), null, null, null) is not null, 'and can assign to them');
+select pg_temp.check(not exists (select 1 from public.record_task_people(null, 'psa9') where kind = 'assign' and id = :nonapp::uuid), 'Super Admin no longer assigns to anyone');
+select pg_temp.denied($$select public.create_record_task('task', 'pss9', null, 'Review file', null, 'd0000000-0000-4000-8000-0000000004a2'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'unrelated employee refused for Admin too', '%report directly%');
 select pg_temp.act_as(:partner);
 select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, 'd0000000-0000-4000-8000-0000000004a1'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'partner login refused', '%');
 rollback;

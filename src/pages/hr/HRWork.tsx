@@ -5,7 +5,7 @@
 // opened only through 60-second signed links after the server records the download.
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Archive, ArchiveRestore, Briefcase, Download, Eye, EyeOff, FileText, History, Laptop, PackageCheck, PackagePlus, Pencil, Plus, Undo2, Upload, Users, XCircle } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowUpRight, Briefcase, Download, Eye, EyeOff, FileText, History, Laptop, PackageCheck, PackagePlus, Pencil, Plus, Undo2, Upload, Users, XCircle } from 'lucide-react';
 import { Alert, Avatar, Badge, Button, Card, CardHeader, Checkbox, DatePicker, EmptyState, Field, FilterSelect, Input, Modal, PageHeader, Progress, SearchInput, Select, Table, Tabs, Textarea, usePaged, Pagination } from '../../components/ui';
 import { ExportButtons, KPI } from '../../components/hr';
 import { EmployeeProfileModal } from '../../components/hrProfile';
@@ -24,11 +24,12 @@ import { MyTaskModal, type TaskOrigin } from '../../components/MyTaskModal';
 
 const HR_BUCKET = 'hr-documents';
 const statusTone: Record<AssignmentStatus, 'slate' | 'blue' | 'amber' | 'green' | 'red'> = {
-  'Not Started': 'slate', 'In Progress': 'blue', 'On Hold': 'amber', Completed: 'green', Cancelled: 'red',
+  New: 'slate', Assigned: 'slate', Accepted: 'blue', 'In Progress': 'blue', Pending: 'amber', Escalated: 'red', Resolved: 'green', Completed: 'green', Cancelled: 'red',
+  'Not Started': 'slate', 'On Hold': 'amber',
 };
 const priorityTone = { High: 'red', Medium: 'amber', Normal: 'slate' } as const;
 const istDate = (iso: string) => new Date(new Date(iso).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
-const isOpen = (a: Assignment) => a.status !== 'Completed' && a.status !== 'Cancelled';
+const isOpen = (a: Assignment) => a.status !== 'Completed' && a.status !== 'Cancelled' && a.status !== 'Resolved';
 
 function useWho() {
   const { session } = useStore();
@@ -36,16 +37,20 @@ function useWho() {
   return { me: session?.userId ?? '', hr };
 }
 
-/** Employees the signed-in user may assign work to (HR: everyone current; managers: their team). */
+/** Employees the signed-in user may assign work to: their direct reports (0079, from the server — the reporting
+ *  relationships live in the database and are checked again on save). */
 function useAssignable() {
   const { data } = useHR();
-  const { me, hr } = useWho();
-  return useMemo(() => {
-    const team = new Set<string>();
-    const walk = (m: string) => data.employees.filter((e) => e.reportingManagerId === m && !team.has(e.id)).forEach((e) => { team.add(e.id); walk(e.id); });
-    walk(me);
-    return data.directory.filter((e) => e.employmentStatus !== 'Resigned' && e.accountStatus === 'active' && (hr || team.has(e.id)));
-  }, [data.employees, data.directory, me, hr]);
+  const [ids, setIds] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (!supabase) { setIds(new Set()); return; }
+    let alive = true;
+    void supabase.rpc('my_task_people').then(({ data: rows }) => {
+      if (alive) setIds(new Set(((rows ?? []) as { id: string; kind: string }[]).filter((r) => r.kind === 'assign').map((r) => r.id)));
+    });
+    return () => { alive = false; };
+  }, [data.employees]);
+  return useMemo(() => data.directory.filter((e) => ids?.has(e.id)), [data.directory, ids]);
 }
 
 // ------------------------------------------------------------------ work assignment
@@ -98,7 +103,7 @@ export function WorkAssignments() {
           }))} />
           <Button icon={Plus} disabled={assignable.length === 0} onClick={() => setEditing({ priority: 'Normal', due: `${weekEnd}T12:30:00.000Z` })}>Create assignment</Button>
         </>} />
-      {assignable.length === 0 && <Alert tone="info" className="mb-4">You can assign work to employees who report to you. Nobody reports to you yet.</Alert>}
+      {assignable.length === 0 && <Alert tone="info" className="mb-4">Work is assigned down the reporting hierarchy, to employees who report directly to you. Nobody reports to you yet.</Alert>}
       <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <KPI icon={Briefcase} label="Open assignments" value={open.length} onClick={() => setStatus('open')} />
         <KPI icon={XCircle} tone="red" label="Overdue" value={overdue.length} onClick={() => setStatus('overdue')} />
@@ -248,6 +253,52 @@ function AssignmentDialog({ value, onClose }: { value: Partial<Assignment> | nul
   );
 }
 
+/** 0079: escalate work upward from My Assigned Tasks — to the next level only (the server checks again). */
+function EscalateTaskDialog({ value, onClose }: { value: Assignment | null; onClose: () => void }) {
+  const { call } = useHR();
+  const [people, setPeople] = useState<{ id: string; full_name: string; designation: string | null; level: number }[] | null>(null);
+  const [f, setF] = useState({ to: '', reason: '', details: '', notes: '' });
+  const [busy, setBusy] = useState(false);
+  const [request, setRequest] = useState(() => crypto.randomUUID());
+  useEffect(() => {
+    if (!value) return;
+    setF({ to: '', reason: '', details: '', notes: '' }); setRequest(crypto.randomUUID()); setPeople(null);
+    if (!supabase) { setPeople([]); return; }
+    void supabase.rpc('my_task_people').then(({ data }) => {
+      const list = ((data ?? []) as { id: string; full_name: string; designation: string | null; kind: string; level: number }[]).filter((p) => p.kind === 'escalate');
+      setPeople(list);
+      if (list[0]) setF((x) => ({ ...x, to: list[0].id }));
+    });
+  }, [value]);
+  const valid = !!f.to && f.reason.trim().length >= 10 && f.details.trim().length >= 10;
+  const save = async () => {
+    if (!value || !valid) return;
+    setBusy(true);
+    const r = await call('escalate_task', { p_task: value.id, p_to: f.to, p_reason: f.reason.trim(), p_details: f.details.trim(), p_notes: f.notes.trim() || null, p_request: request },
+      { refresh: ['assignments'], success: 'Escalated', successDetail: 'Your task stays open as Escalated until it is resolved.' });
+    setBusy(false);
+    if (r.ok) onClose();
+  };
+  return (
+    <Modal open={!!value} onClose={onClose} title="Escalate upward" subtitle={value?.title} dirty={!!f.reason || !!f.details}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button icon={ArrowUpRight} loading={busy} disabled={!valid || busy} onClick={() => void save()}>Escalate</Button></>}>
+      {people !== null && people.length === 0 ? <Alert tone="info">You are at the top of the reporting hierarchy — there is no one to escalate to.</Alert> : (
+        <div className="space-y-4">
+          <Field label="Escalate to" required hint="The next level above you in the reporting hierarchy.">
+            <Select value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} disabled={!people}>
+              {(people ?? []).map((p) => <option key={p.id} value={p.id}>{p.full_name} · {p.designation ?? ''}{p.level === 1 ? ' · your reporting manager' : ''}</option>)}
+            </Select>
+          </Field>
+          <Field label="Escalation reason" required><Input value={f.reason} maxLength={2000} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="e.g. University portal blocks the upload" /></Field>
+          <Field label="Detailed explanation" required><Textarea rows={4} maxLength={4000} value={f.details} onChange={(e) => setF({ ...f, details: e.target.value })} /></Field>
+          <Field label="Supporting notes"><Textarea rows={2} maxLength={2000} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+          <p className="text-xs text-ink-mute">The original task stays open (Escalated) with its history. Documents can be added in the application's or student's Messages.</p>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 /** 0077: an escalation is marked Resolved (completed; counted in Escalation Resolved) or Not Resolved (stays open, with why). */
 function EscalationOutcomeDialog({ value, onClose }: { value: { a: Assignment; outcome: 'resolved' | 'not_resolved' } | null; onClose: () => void }) {
   const { call } = useHR();
@@ -278,29 +329,29 @@ function EscalationOutcomeDialog({ value, onClose }: { value: { a: Assignment; o
 function ProgressDialog({ value, onClose }: { value: Assignment | null; onClose: () => void }) {
   const { call } = useHR();
   const [s, setS] = useState<{ status: AssignmentStatus; progress: number; note: string }>({ status: 'In Progress', progress: 0, note: '' });
-  useEffect(() => { if (value) setS({ status: value.status === 'Not Started' ? 'In Progress' : value.status, progress: value.progress, note: '' }); }, [value]);
-  const needsNote = s.status === 'On Hold' && s.note.trim().length < 3;
+  useEffect(() => { if (value) setS({ status: ['New', 'Assigned', 'Not Started', 'Escalated'].includes(value.status) ? 'In Progress' : value.status === 'On Hold' ? 'Pending' : value.status, progress: value.progress, note: '' }); }, [value]);
+  const needsNote = s.status === 'Pending' && s.note.trim().length < 3;
   const save = async () => {
     if (!value || needsNote) return;
     const r = await call('update_assignment_progress', { p_id: value.id, p_status: s.status, p_progress: s.progress, p_note: s.note.trim() || null },
       { refresh: ['assignments'], success: s.status === 'Completed' ? 'Marked complete' : 'Progress updated' });
     if (r.ok) onClose();
   };
-  const fixed = s.status === 'Completed' ? 100 : s.status === 'Not Started' ? 0 : null;
+  const fixed = s.status === 'Completed' ? 100 : s.status === 'Accepted' ? value?.progress ?? 0 : null;
   return (
     <Modal open={!!value} onClose={onClose} size="sm" title="Update progress" subtitle={value?.title}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={needsNote} onClick={save}>Save update</Button></>}>
       <div className="space-y-4">
         <Field label="Status">
           <Select value={s.status} onChange={(e) => setS({ ...s, status: e.target.value as AssignmentStatus })}>
-            {ASSIGNMENT_STATUSES.filter((x) => x !== 'Cancelled').map((x) => <option key={x} value={x}>{x}</option>)}
+            {(['Accepted', 'In Progress', 'Pending', 'Completed'] as AssignmentStatus[]).map((x) => <option key={x} value={x}>{x}</option>)}
           </Select>
         </Field>
         <Field label={`Progress · ${fixed ?? s.progress}%`} hint={fixed !== null ? `Set to ${fixed}% for “${s.status}”.` : 'Up to 99% until it is marked Completed.'}>
           <input type="range" min={0} max={99} step={5} value={fixed ?? Math.min(s.progress, 99)} disabled={fixed !== null}
             onChange={(e) => setS({ ...s, progress: Number(e.target.value) })} className="w-full accent-[#B94A12]" aria-label="Progress percent" />
         </Field>
-        <Field label="Note" required={s.status === 'On Hold'} hint={s.status === 'On Hold' ? 'Say what is blocking the work.' : 'Optional — what changed.'}>
+        <Field label="Note" required={s.status === 'Pending'} hint={s.status === 'Pending' ? 'Say what the work is waiting for.' : 'Optional — what changed.'}>
           <Textarea rows={3} maxLength={1000} value={s.note} onChange={(e) => setS({ ...s, note: e.target.value })} />
         </Field>
       </div>
@@ -308,11 +359,22 @@ function ProgressDialog({ value, onClose }: { value: Assignment | null; onClose:
   );
 }
 
-const EVENT_LABEL: Record<string, string> = { created: 'Assigned', edited: 'Edited', reassigned: 'Reassigned', progress: 'Progress update', completed: 'Completed', reopened: 'Reopened', cancelled: 'Cancelled' };
+const EVENT_LABEL: Record<string, string> = { created: 'Assigned', edited: 'Edited', reassigned: 'Reassigned', progress: 'Progress update', completed: 'Completed', reopened: 'Reopened', cancelled: 'Cancelled', accepted: 'Accepted', escalated: 'Escalated upward', resolved: 'Resolved' };
+
+interface ChainRow { id: string; parent_task_id: string | null; title: string; category: string; status: string; assigned_by: string | null; assigned_to: string | null;
+  assigned_to_role: string | null; created_at: string; completed_at: string | null; reason: string | null; details: string | null; notes: string | null; resolution: string | null; current_owner: boolean }
 
 function AssignmentHistory({ value, onClose }: { value: Assignment | null; onClose: () => void }) {
   const lk = useHRLookup();
   const [rows, setRows] = useState<TaskEvent[] | null>(null);
+  const [chain, setChain] = useState<ChainRow[]>([]);
+  useEffect(() => {
+    setChain([]);
+    if (!value || !supabase || !(value.category === 'escalation' || value.parentTaskId || value.rootTaskId || value.status === 'Escalated' || value.resolutionNote)) return;
+    let alive = true;
+    void supabase.rpc('task_chain', { p_task: value.id }).then(({ data }) => { if (alive) setChain((data ?? []) as ChainRow[]); });
+    return () => { alive = false; };
+  }, [value]);
   useEffect(() => {
     if (!value || !supabase) { setRows(value ? [] : null); return; }
     let alive = true;
@@ -325,6 +387,26 @@ function AssignmentHistory({ value, onClose }: { value: Assignment | null; onClo
   return (
     <Modal open={!!value} onClose={onClose} title="Assignment history" subtitle={value?.title} footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
       {value?.description && <p className="mb-4 whitespace-pre-wrap rounded-xl bg-canvas p-3 text-sm text-ink-soft">{value.description}</p>}
+      {chain.length > 1 && (
+        <section className="mb-5 rounded-xl border border-line p-3">
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-mute">Escalation chain</h4>
+          <ol className="space-y-2">
+            {chain.map((c, i) => (
+              <li key={c.id} className={cn('rounded-lg px-3 py-2 text-sm', c.current_owner ? 'bg-brand-50 dark:bg-brand-500/10' : 'bg-canvas')}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-heading">{i === 0 ? 'Original work' : `Escalation ${i}`}</span>
+                  <Badge tone={statusTone[c.status as AssignmentStatus] ?? 'slate'}>{c.status}</Badge>
+                  {c.current_owner && <Badge tone="orange">Current owner</Badge>}
+                </div>
+                <div className="text-xs text-ink-soft">{c.assigned_by ?? '—'} → {c.assigned_to ?? '—'}{c.assigned_to_role ? ` (${c.assigned_to_role})` : ''} · {new Date(c.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</div>
+                {c.reason && <div className="mt-0.5 text-xs text-ink-soft">Reason: {c.reason}</div>}
+                {c.details && <div className="text-xs text-ink-soft">Details: {c.details}</div>}
+                {c.resolution && <div className="mt-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">Resolution: {c.resolution}</div>}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       {rows === null ? <p className="text-sm text-ink-soft">Loading…</p> : rows.length === 0 ? <EmptyState icon={History} title="No history yet" /> : (
         <ol className="space-y-3">
           {rows.map((e) => (
@@ -370,13 +452,21 @@ const dueLabel = (a: Assignment, today: string) => {
 };
 
 export function MyAssignedTasks() {
-  const { data, now } = useHR();
+  const { data, call, now } = useHR();
   const lk = useHRLookup();
   const { me } = useWho();
   const today = companyDate(now());
   const [tab, setTab] = useState<'open' | 'planned' | 'done'>('open');
   const [progressOf, setProgressOf] = useState<Assignment | null>(null);
   const [outcomeOf, setOutcomeOf] = useState<{ a: Assignment; outcome: 'resolved' | 'not_resolved' } | null>(null);
+  const [escalateOf, setEscalateOf] = useState<Assignment | null>(null);
+  const [accepting, setAccepting] = useState('');
+  const accept = async (a: Assignment) => {
+    setAccepting(a.id);
+    await call('update_assignment_progress', { p_id: a.id, p_status: 'Accepted', p_progress: a.progress, p_note: null },
+      { refresh: ['assignments'], success: a.category === 'escalation' ? 'Escalation acknowledged' : 'Task accepted' });
+    setAccepting('');
+  };
   const [historyOf, setHistoryOf] = useState<Assignment | null>(null);
   const [taskModal, setTaskModal] = useState<{ origin: TaskOrigin; taskId?: string } | null>(null);
   const [nextDay, setNextDay] = useState<string | null>(null);
@@ -423,7 +513,7 @@ export function MyAssignedTasks() {
                   {a.category === 'escalation' && <Badge tone="amber">Escalation</Badge>}
                   {a.category === 'escalation' && a.escalationOutcome === 'not_resolved' && isOpen(a) && <Badge tone="red">Not Resolved</Badge>}
                   {a.category === 'escalation' && a.escalationOutcome === 'resolved' && <Badge tone="green">Resolved</Badge>}
-                  <Badge tone={statusTone[a.status]}>{a.category === 'escalation' && a.status === 'Not Started' ? 'Awaiting your response' : a.status === 'Not Started' ? 'Pending' : a.status}</Badge>
+                  <Badge tone={statusTone[a.status] ?? 'slate'}>{a.category === 'escalation' && a.status === 'Assigned' ? 'Awaiting your response' : a.status}</Badge>
                   {(() => { const l = dueLabel(a, today); return l && <Badge tone={l.tone}>{l.text}</Badge>; })()}
                   {a.startDate && a.startDate > today && <span>Planned {fmtDay(a.startDate)} ·</span>}
                   <span className={cn(late && 'font-semibold text-red-600')}>Due {fmtDay(istDate(a.due))}{late ? ' · overdue' : ''}</span>
@@ -437,7 +527,10 @@ export function MyAssignedTasks() {
                     <Button size="sm" variant="secondary" onClick={() => setOutcomeOf({ a, outcome: 'not_resolved' })}>Not Resolved</Button>
                     <Button size="sm" variant="secondary" onClick={() => setOutcomeOf({ a, outcome: 'resolved' })}>Resolved</Button>
                   </>}
-                  {isOpen(a) && <Button size="sm" onClick={() => setProgressOf(a)}>Update progress</Button>}
+                  {isOpen(a) && ['New', 'Assigned'].includes(a.status) && !ownTask(a) && <Button size="sm" variant="secondary" disabled={accepting === a.id}
+                    onClick={() => void accept(a)}>{a.category === 'escalation' ? 'Acknowledge' : 'Accept'}</Button>}
+                  {isOpen(a) && a.status !== 'Escalated' && !ownTask(a) && <Button size="sm" variant="secondary" icon={ArrowUpRight} onClick={() => setEscalateOf(a)}>Escalate</Button>}
+                  {isOpen(a) && a.status !== 'Escalated' && <Button size="sm" onClick={() => setProgressOf(a)}>Update progress</Button>}
                 </div>
               </Card>
             );
@@ -446,6 +539,7 @@ export function MyAssignedTasks() {
       )}
       <ProgressDialog value={progressOf} onClose={() => setProgressOf(null)} />
       <EscalationOutcomeDialog value={outcomeOf} onClose={() => setOutcomeOf(null)} />
+      <EscalateTaskDialog value={escalateOf} onClose={() => setEscalateOf(null)} />
       <AssignmentHistory value={historyOf} onClose={() => setHistoryOf(null)} />
       <MyTaskModal open={!!taskModal} onClose={() => setTaskModal(null)} origin={taskModal?.origin ?? 'pending_work'} taskId={taskModal?.taskId} nextDay={nextDay} />
     </>

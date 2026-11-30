@@ -117,6 +117,9 @@ select public.set_application_tracking('a:rf-a1', 'offer', 'conditional');
 select pg_temp.check(pg_temp.m('ap_new_submitted') = 2 and pg_temp.m('of_new_offers') = 2, 'CRM submission +1; offer by status and by tracking = one');
 
 \echo '== escalations: Not Resolved (active, reminder), Resolved (team count)'
+select pg_temp.trusted();
+update public.employees set reporting_manager_id = :sirm where id = :at;  -- 0079: escalation goes to the reporting manager
+select pg_temp.act_as(:at);
 select public.create_record_task('escalation', null, null, 'Offer missing', null, :sirm, 'High', public.company_today(),
   p_reason => 'No offer after two weeks of chasing', p_preference => :ph) as e1 \gset
 select pg_temp.act_as(:sirm);

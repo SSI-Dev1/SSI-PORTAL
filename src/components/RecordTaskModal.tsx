@@ -72,7 +72,6 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
     return () => { alive = false; };
   }, [open, studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, preferenceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const appRecord = !!(applicationId || preferenceId);
   const assignable = (people ?? []).filter((p) => p.kind === 'assign');
   const chain = (people ?? []).filter((p) => p.kind === 'escalate');
   const list = mode === 'task' ? assignable : chain;
@@ -82,8 +81,8 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
 
   const options: SelectOption[] = list.map((p) => ({
     value: p.id,
-    // Applications (0077): the application desk — PSOs, Senior IRM, Admin — instead of the reporting chain.
-    label: `${p.full_name} · ${p.level === 99 && appRecord ? 'Admin' : p.designation ?? p.role}${mode === 'escalation' ? (appRecord ? '' : p.level === 1 ? ' · your reporting manager' : p.level === 99 ? ' · higher authority' : ' · senior manager') : ` · ${p.open_tasks} open task${p.open_tasks === 1 ? '' : 's'}`}`,
+    // 0079: escalation goes to the next level only (reporting manager; for Application Executives also the Partnership Officer).
+    label: `${p.full_name} · ${p.designation ?? p.role}${mode === 'escalation' ? (p.level === 1 ? ' · your reporting manager' : '') : ` · ${p.open_tasks} open task${p.open_tasks === 1 ? '' : 's'}`}`,
   }));
   const set = <K extends keyof Form>(k: K, v: Form[K]) => { setF((x) => ({ ...x, [k]: v })); setError(''); };
   const switchMode = (m: Mode) => { setMode(m); setF((x) => ({ ...x, to: '' })); setError(''); requestId.current = crypto.randomUUID(); };
@@ -126,8 +125,8 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
         </Button>
       </>}>
       <div className="mb-5 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Action">
-        {([['task', UserPlus, 'Assign to Junior', 'Delegate this case to someone in your team (or the Application Team)'],
-           ['escalation', ArrowUpRight, 'Escalate to Senior', 'Send this case to your reporting manager, Senior IRM or Admin']] as const).map(([m, Icon, label, hint]) => (
+        {([['task', UserPlus, 'Assign to Junior', 'Give this work to someone who reports directly to you'],
+           ['escalation', ArrowUpRight, 'Escalate to Senior', 'Send this case up to the next level of the reporting hierarchy']] as const).map(([m, Icon, label, hint]) => (
           <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => switchMode(m)}
             className={cn('rounded-xl border p-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300',
               mode === m ? 'border-rust bg-brand-50/60 ring-1 ring-rust dark:bg-brand-500/10' : 'border-line hover:border-brand-200')}>
@@ -139,7 +138,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
       <p className="mb-4 text-xs text-ink-mute">The record itself does not change — its status, assigned people and history stay as they are. A task is created for the person you choose, linked to this record.</p>
       {noOne && (
         <Alert tone="info" className="mb-4">
-          {mode === 'task' ? 'There is no junior team member you can assign this to. Use Escalate to Senior instead.' : 'No senior recipient is configured for you. Ask HR to set your reporting manager.'}
+          {mode === 'task' ? 'No one reports directly to you, so there is no one to assign this to. Use Escalate to Senior instead.' : 'There is no level above you in the reporting hierarchy (or no reporting manager is set — ask HR).'}
         </Alert>
       )}
       <div className="grid gap-4 sm:grid-cols-2">

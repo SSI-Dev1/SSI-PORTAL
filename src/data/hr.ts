@@ -336,8 +336,9 @@ export function serverMessage(e: unknown, fallback = 'Something went wrong. Plea
 
 // ------------------------------------------------------------------ Stage 4 (0027)
 
-export type AssignmentStatus = 'Not Started' | 'In Progress' | 'On Hold' | 'Completed' | 'Cancelled';
-export const ASSIGNMENT_STATUSES: AssignmentStatus[] = ['Not Started', 'In Progress', 'On Hold', 'Completed', 'Cancelled'];
+/** 0079: the task statuses of the hierarchy workflow (Not Started / On Hold are stored as Assigned / Pending). */
+export type AssignmentStatus = 'New' | 'Assigned' | 'Accepted' | 'In Progress' | 'Pending' | 'Escalated' | 'Resolved' | 'Completed' | 'Cancelled' | 'Not Started' | 'On Hold';
+export const ASSIGNMENT_STATUSES: AssignmentStatus[] = ['New', 'Assigned', 'Accepted', 'In Progress', 'Pending', 'Escalated', 'Resolved', 'Completed', 'Cancelled'];
 /** Work assigned to an employee (a "tasks" row with kind = 'assignment'). */
 export interface Assignment {
   id: string;
@@ -368,6 +369,11 @@ export interface Assignment {
   escalationOutcome?: 'resolved' | 'not_resolved' | null;
   escalationOutcomeNote?: string | null;
   escalationOutcomeAt?: string | null;
+  /** 0079: escalation chain and acknowledgement. */
+  parentTaskId?: string | null;
+  rootTaskId?: string | null;
+  acceptedAt?: string | null;
+  resolutionNote?: string | null;
   /** 0067: raised from an Agency, a LinkedIn prospect or a client. */
   agencyId?: string | null;
   linkedinId?: string | null;

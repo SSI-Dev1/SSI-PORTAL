@@ -1,9 +1,10 @@
 // The private conversation of one application, in a centred modal. Messages are plain text,
 // rendered as text nodes (never as HTML), so nothing a participant types can run as a script.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, Check, CheckCheck, Loader2, Lock, MessagesSquare, Paperclip, RotateCw, Send, StickyNote, X } from 'lucide-react';
+import { ArrowDown, Check, CheckCheck, ListChecks, Loader2, Lock, MessagesSquare, Paperclip, RotateCw, Send, StickyNote, X } from 'lucide-react';
 import { Alert, Avatar, Badge, Button, EmptyState, Modal, Tooltip } from './ui';
-import { useChat, type ChatContextInfo, type ChatMessage } from '../store/chat';
+import { importedId, useChat, type ChatContextInfo, type ChatMessage } from '../store/chat';
+import { RecordTaskModal, canRaiseRecordTasks } from './RecordTaskModal';
 import { useStore } from '../store/store';
 import { ROLE_LABEL } from '../auth/roles';
 import { appStatusTone, cn } from '../lib/utils';
@@ -45,6 +46,7 @@ export default function ApplicationChat({ applicationId }: { applicationId: stri
   const { api, closeChat, refresh, drafts } = useChat();
   const { session } = useStore();
   const me = session?.userId;
+  const [taskOpen, setTaskOpen] = useState(false);
   const [ctx, setCtx] = useState<ChatContextInfo | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -240,7 +242,9 @@ export default function ApplicationChat({ applicationId }: { applicationId: stri
   const tooLong = text.trim().length > MAX_LENGTH;
 
   return (
-    <Modal open size="lg" onClose={closeChat} title={ctx ? ctx.student : 'Messages'} subtitle={ctx ? `Private conversation · ${ctx.ref}` : undefined}>
+    <>
+    <Modal open size="lg" onClose={closeChat} title={ctx ? ctx.student : 'Messages'} subtitle={ctx ? `Private conversation · ${ctx.ref}` : undefined}
+      headerActions={canRaiseRecordTasks(session) ? <Button size="sm" variant="secondary" icon={ListChecks} onClick={() => setTaskOpen(true)}>Assign / Escalate</Button> : undefined}>
       <div className="-mx-6 -my-5 flex h-[calc(92vh-92px)] flex-col sm:h-[min(70vh,640px)]">
         {ctx && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-canvas/60 px-6 py-2.5 text-xs text-ink-soft">
@@ -402,6 +406,11 @@ export default function ApplicationChat({ applicationId }: { applicationId: stri
         )}
       </div>
     </Modal>
+    {taskOpen && (
+      <RecordTaskModal open onClose={() => setTaskOpen(false)} recordLabel={ctx ? `${ctx.ref} · ${ctx.student}${ctx.university ? ` — ${ctx.university}` : ''}` : 'Application'}
+        applicationId={importedId(applicationId) ? undefined : applicationId} preferenceId={importedId(applicationId) ?? undefined} />
+    )}
+    </>
   );
 }
 

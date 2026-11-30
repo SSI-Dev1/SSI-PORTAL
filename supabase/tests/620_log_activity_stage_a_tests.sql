@@ -113,34 +113,37 @@ select pg_temp.check((public.set_application_tracking('p:' || :p1, 'visa', 'rece
 select pg_temp.check((select count(*) from public.application_activity('p:' || :p1) where title = 'Visa status changed' and from_value = 'CAS Received' and to_value = 'Visa Received') = 1, 'visa change in Log Activity, previous and new');
 select pg_temp.check((public.set_application_tracking('a:la-a1', 'visa', 'cas_waiting') ->> 'changed')::boolean, 'CRM application accepts CAS Waiting');
 
-\echo '== application desk: assign / escalate to PSO, Senior IRM, Admin'
-select pg_temp.check(exists (select 1 from public.record_task_people(p_preference => :p1) where kind = 'escalate' and id = :pso)
-  and exists (select 1 from public.record_task_people(p_preference => :p1) where kind = 'escalate' and id = :sirm)
-  and exists (select 1 from public.record_task_people(p_preference => :p1) where kind = 'escalate' and level = 99)
-  and not exists (select 1 from public.record_task_people(p_preference => :p1) where kind = 'escalate' and id = :po), 'escalate list: PSO, Senior IRM, Admin; not the Partnership Officer');
-select pg_temp.check(exists (select 1 from public.record_task_people(p_preference => :p1) where kind = 'assign' and id = :pso), 'PSO also available under Assign');
-select public.create_record_task('escalation', null, null, 'Offer still not issued', null, :sirm, 'High', public.company_today(), p_reason => 'University silent for three weeks after chase', p_preference => :p1) as e1 \gset
-select public.create_record_task('task', null, 'la-a1', 'Collect bank statement', null, :pso, 'Normal', public.company_today(), p_request => gen_random_uuid()) as t1 \gset
-select pg_temp.check((select assigned_to = :pso from public.tasks where id = :'t1'), 'assigned to the PSO');
-select pg_temp.denied($q$select public.create_record_task('escalation', null, 'la-a1', 'X title', null, 'd0000000-0000-4000-8000-000000000ca4', 'High', public.company_today(), p_reason => 'a long enough reason here')$q$, 'escalation to a Partnership Officer refused', '%Partner Success Officer%');
+\echo '== hierarchy (0079): Application Executive escalates to their PSO or a Partnership Officer under the same Senior IRM'
+select pg_temp.trusted();
+update public.employees set reporting_manager_id = :pso where id = :at;
+update public.employees set reporting_manager_id = :sirm where id in (:pso, :po);
+select pg_temp.act_as(:at);
+select pg_temp.check((select string_agg(id::text || ':' || level, ',' order by level) from public.record_task_people(p_preference => :p1) where kind = 'escalate') = :pso || ':1,' || :po || ':2',
+  'escalate list: my PSO, then the Partnership Officer; not the Senior IRM');
+select pg_temp.check(not exists (select 1 from public.record_task_people(p_preference => :p1) where kind = 'assign'), 'an Application Executive has no one to assign to');
+select public.create_record_task('escalation', null, null, 'Offer still not issued', null, :pso, 'High', public.company_today(), p_reason => 'University silent for three weeks after chase', p_preference => :p1) as e1 \gset
+select pg_temp.denied($q$select public.create_record_task('escalation', null, 'la-a1', 'X title', null, 'd0000000-0000-4000-8000-000000000ca3', 'High', public.company_today(), p_reason => 'a long enough reason here')$q$, 'skipping to the Senior IRM refused', '%next level%');
+select pg_temp.act_as(:pso);
+select public.create_record_task('task', null, 'la-a1', 'Collect bank statement', null, :at, 'Normal', public.company_today(), p_request => gen_random_uuid()) as t1 \gset
+select pg_temp.check((select assigned_to = :at and status = 'Assigned' from public.tasks where id = :'t1'), 'PSO assigns down to their Application Executive');
 
 \echo '== escalation outcome: Not Resolved stays open, Resolved completes and credits'
 select pg_temp.act_as(:po);
 select pg_temp.denied($q$select public.set_escalation_outcome('$q$ || :'e1' || $q$', 'resolved')$q$, 'only the people involved', '%cannot update%');
-select pg_temp.act_as(:sirm);
+select pg_temp.act_as(:pso);
 select pg_temp.denied($q$select public.set_escalation_outcome('$q$ || :'e1' || $q$', 'not_resolved', 'no')$q$, 'Not Resolved needs a reason', '%why%');
 select public.set_escalation_outcome(:'e1', 'not_resolved', 'Waiting for the university to reply');
-select pg_temp.check((select escalation_outcome = 'not_resolved' and not done and status = 'In Progress' and escalation_outcome_by = :sirm from public.tasks where id = :'e1'), 'Not Resolved: open, who and when recorded');
+select pg_temp.check((select escalation_outcome = 'not_resolved' and not done and status = 'In Progress' and escalation_outcome_by = :pso from public.tasks where id = :'e1'), 'Not Resolved: open, who and when recorded');
 select pg_temp.check((select count(*) from public.work_activities where activity_type = 'escalation_resolved' and entity_id = :'e1') = 0, 'not counted as resolved');
 select public.set_escalation_outcome(:'e1', 'resolved', 'University issued the offer');
-select pg_temp.check((select escalation_outcome = 'resolved' and done and status = 'Completed' from public.tasks where id = :'e1'), 'Resolved: completed');
-select pg_temp.check((select count(*) from public.work_activities where employee_id = :sirm and activity_type = 'escalation_resolved' and entity_id = :'e1') = 1, 'Escalation resolved credited once to the Senior IRM');
+select pg_temp.check((select escalation_outcome = 'resolved' and done and status = 'Resolved' from public.tasks where id = :'e1'), 'Resolved: closed as Resolved');
+select pg_temp.check((select count(*) from public.work_activities where employee_id = :pso and activity_type = 'escalation_resolved' and entity_id = :'e1') = 1, 'Escalation resolved credited once to the PSO');
 select public.set_escalation_outcome(:'e1', 'resolved', 'again');
 select pg_temp.check((select count(*) from public.work_activities where activity_type = 'escalation_resolved' and entity_id = :'e1') = 1, 'no double count');
 select pg_temp.act_as(:at);
-select pg_temp.check((select count(*) from public.application_activity('p:' || :p1) where title = 'Escalated' and to_value = 'Sam SIRM') = 1
-  and (select count(*) from public.application_activity('p:' || :p1) where title = 'Escalation not resolved' and note like '%Waiting for the university%' and actor = 'Sam SIRM') = 1
-  and (select count(*) from public.application_activity('p:' || :p1) where title = 'Escalation resolved' and actor_role = 'Senior International Recruitment Manager') = 1,
+select pg_temp.check((select count(*) from public.application_activity('p:' || :p1) where title = 'Escalated' and to_value = 'Sia PSO') = 1
+  and (select count(*) from public.application_activity('p:' || :p1) where title = 'Escalation not resolved' and note like '%Waiting for the university%' and actor = 'Sia PSO') = 1
+  and (select count(*) from public.application_activity('p:' || :p1) where title = 'Escalation resolved' and actor_role = 'Partner Success Officer') = 1,
   'escalated, not resolved, resolved — all in Log Activity with who and role');
 select public.update_assignment_progress(:'t1', 'Completed', 100, 'done');
 select pg_temp.check((select escalation_outcome is null from public.tasks where id = :'t1'), 'ordinary tasks get no escalation outcome');

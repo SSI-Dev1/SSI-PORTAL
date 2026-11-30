@@ -139,7 +139,7 @@ export async function buildReportPdf(v: ReportView, logoUrl?: string): Promise<U
   }
 
   // ---------------------------------------------------------------- activity timeline
-  heading(`End of day summary · Time / Action done (IST) — ${v.timeline.length} ${v.timeline.length === 1 ? 'entry' : 'entries'}`);
+  heading(`End of day summary · Time / Action Done (IST) — ${v.timeline.length} ${v.timeline.length === 1 ? 'entry' : 'entries'}`);
   if (!v.timeline.length) { need(16); text('No activities recorded on this day.', M + 4, 9.5, font, MUTE); y -= 16; }
   const tCol = 64, aCol = 230;
   if (v.timeline.length) {
@@ -162,9 +162,22 @@ export async function buildReportPdf(v: ReportView, logoUrl?: string): Promise<U
     y -= 11;
   }
 
+  // ---------------------------------------------------------------- additional works done (manual, never in the figures)
+  const extra = v.timeline.filter((r) => r.activity_type === 'manual_work');
+  heading('Additional Works Done');
+  if (!extra.length) { need(16); text('No additional work added.', M + 4, 9.5, font, MUTE); y -= 16; }
+  for (const r of extra) {
+    const lines = wrap(`${r.note || r.label}${r.quantity > 1 ? ` x ${r.quantity}` : ''}`, font, 9.5, CW - tCol - 4);
+    need(lines.length * 12 + 6);
+    text(timeIST(r.occurred_at), M + 4, 9, font, MUTE);
+    const y0 = y;
+    lines.forEach((l, i) => { y = y0 - i * 12; text(l, M + tCol, 9.5, font, INK); });
+    y -= 14;
+  }
+
   // ---------------------------------------------------------------- pending work
   if (v.pending !== null || v.pendingNotes.length) {
-    heading('Pending work');
+    heading('Mention Pending Work');
     const items = v.pending ?? [];
     if (!items.length && !v.pendingNotes.length) { need(16); text('Nothing pending.', M + 4, 9.5, font, MUTE); y -= 16; }
     for (const p of items) {
@@ -186,7 +199,7 @@ export async function buildReportPdf(v: ReportView, logoUrl?: string): Promise<U
   const tomorrow = v.tomorrow ?? [];
   const support = v.support ?? [];
   if (v.pending !== null) {
-    heading("Tomorrow's Plan");
+    heading("Mention Tomorrow's Work");
     if (!tomorrow.length) { need(16); text('Nothing scheduled for the next working day.', M + 4, 9.5, font, MUTE); y -= 16; }
     for (const p of tomorrow) {
       const lines = wrap(`• ${p.title}${p.manual ? ' (added manually)' : ''}`, font, 9.5, CW - 150);

@@ -78,7 +78,8 @@ export function buildReportView(a: {
   const counts = sections.flatMap((s) => s.counts);
   const p = pendingItems(a.pending, a.date);
   const tomorrow = (a.pending?.tomorrow ?? []).map((t) => ({
-    title: t.task_id ? `${t.manual ? '' : 'Assigned task · '}${t.title}${t.reference ? ` · ${t.reference}` : ''}${t.priority === 'High' ? ' (High priority)' : ''}` : `${t.title}${t.note ? ` — ${t.note}` : ''}`,
+    title: t.task_id ? `${t.manual ? '' : 'Assigned task · '}${t.title}${t.reference ? ` · ${t.reference}` : ''}${t.priority === 'High' ? ' (High priority)' : ''}`
+      : `${t.title}${t.title.startsWith('Reminder · ') && t.reference ? ` · ${t.reference}` : ''}${t.note ? ` — ${t.note}` : ''}`,
     when: `${fmtDate(t.due_date)}${t.due_time ? ` ${fmtTime(t.due_time)}` : ''}`, overdue: false, taskId: t.task_id, manual: t.manual,
   }));
   const support = (a.pending?.support ?? []).map((r) => ({ title: r.title, when: fmtDate(r.created_at), escalated: r.escalated }));

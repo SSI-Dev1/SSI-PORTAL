@@ -128,6 +128,9 @@ export function AgreementPanel({ registrationId, regStatus, staffName, isSuper, 
   const final = current('countersigned');
   const preSign = ['not_generated', 'template_missing', 'annexure_missing', 'ready', 'changes_requested'].includes(status);
   const canReview = status === 'pending_review' && ['submitted', 'in_review'].includes(regStatus);
+  // The registration was approved before this signed copy arrived (e.g. the partner signed again): it can still be
+  // approved / countersigned (or rejected). Requesting changes needs an open registration link, so not here.
+  const lateReview = status === 'pending_review' && ['approved', 'activated'].includes(regStatus);
 
   return (
     <Card>
@@ -187,7 +190,13 @@ export function AgreementPanel({ registrationId, regStatus, staffName, isSuper, 
               ? <Button size="sm" icon={CheckCircle2} disabled={!!busy} onClick={() => setDialog('countersign')}>Approve</Button>
               : <Button size="sm" icon={CheckCircle2} disabled={!!busy} loading={busy === 'approve'} onClick={() => void run('approve', rpc('approve_agreement_for_countersign', { p_reg: registrationId }), 'Approved for countersigning')}>Approve for Countersigning</Button>}
           </>}
-          {status === 'pending_review' && !['submitted', 'in_review'].includes(regStatus) && <p className="text-xs text-ink-mute">Review the agreement while the registration is submitted or in review.</p>}
+          {lateReview && <>
+            <Button size="sm" variant="danger" icon={XCircle} onClick={() => setDialog('reject')}>Reject document</Button>
+            {canSign
+              ? <Button size="sm" icon={CheckCircle2} disabled={!!busy} onClick={() => setDialog('countersign')}>Approve &amp; Countersign</Button>
+              : <Button size="sm" icon={CheckCircle2} disabled={!!busy} loading={busy === 'approve'} onClick={() => void run('approve', rpc('approve_agreement_for_countersign', { p_reg: registrationId }), 'Approved for countersigning')}>Approve for Countersigning</Button>}
+          </>}
+          {status === 'pending_review' && !canReview && !lateReview && <p className="text-xs text-ink-mute">Review the agreement while the registration is submitted or in review.</p>}
           {status === 'approved_for_countersign' && (canSign ? <>
             {signed && <Button size="sm" variant="secondary" icon={Download} onClick={() => void open(signed, true)}>Download partner-signed copy</Button>}
             <Button size="sm" icon={ShieldCheck} disabled={!!busy} onClick={() => setDialog('countersign')}>Countersign with organisation signature</Button>

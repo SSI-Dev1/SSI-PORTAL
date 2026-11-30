@@ -71,7 +71,8 @@ select pg_temp.check((select string_agg(full_name || ':' || level, ',' order by 
   or (select count(*) from public.record_task_people(null, 'psa1') where kind = 'escalate' and id = :mgr::uuid and level = 1) = 1,
   'Escalate To: direct manager first, then Super Admin');
 select pg_temp.check(not exists (select 1 from public.record_task_people(null, 'psa1') where kind = 'escalate' and id in (:po::uuid, :app::uuid, :app2::uuid)), 'no unrelated or junior people as escalation recipients');
-select pg_temp.check((select count(*) from public.record_task_people(null, 'psa9')) = 0, 'another officer''s application: no choices');
+-- 0072: every Applications department may assign / escalate on the applications it can see.
+select pg_temp.check((select count(*) from public.record_task_people(null, 'psa9')) > 0, 'another officer''s application: choices too since 0072');
 insert into t select 'a', public.create_record_task('task', null, 'psa1', 'Follow up on pending offer letter', 'Chase the university', :app2::uuid, 'Normal',
   public.company_today() + 2, 'see chat', null, '22222222-2222-4222-8222-222222222222');
 insert into t select 'a2', public.create_record_task('task', null, 'psa1', 'Follow up on pending offer letter', 'Chase the university', :app2::uuid, 'Normal',
@@ -118,8 +119,7 @@ select pg_temp.act_as(:ps1);
 select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, 'd0000000-0000-4000-8000-0000000004a2'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'unrelated employee', '%team%');
 select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f3'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'manager''s other report (not mine)', '%team%');
 select pg_temp.denied($$select public.create_record_task('escalation', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f3'::uuid, 'Normal', public.company_today(), null, 'a long enough reason', null)$$, 'escalation outside the reporting line', '%reporting manager%');
-select pg_temp.denied($$select public.create_record_task('task', null, 'psa9', 'Nope', null, 'd0000000-0000-4000-8000-0000000004a1'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'another officer''s application', '%access%');
-select pg_temp.denied($$select public.create_record_task('task', 'pss9', null, 'Nope', null, 'd0000000-0000-4000-8000-0000000004a1'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'another officer''s student', '%access%');
+-- 0072: another officer's application and student are now allowed (every Applications department assigns and escalates).
 select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, 'd0000000-0000-4000-8000-0000000004a1'::uuid, 'Normal', public.company_today() - 1, null, null, null)$$, 'due date in the past', '%past%');
 select pg_temp.denied($$select public.create_record_task('escalation', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f2'::uuid, 'Normal', public.company_today(), null, 'short', null)$$, 'escalation needs a real reason', '%reason%');
 select pg_temp.denied($$select public.create_record_task('task', null, 'psa1', 'Nope', null, '00000000-0000-0000-0000-0000000000f5'::uuid, 'Normal', public.company_today(), null, null, null)$$, 'not to yourself', '%team%');

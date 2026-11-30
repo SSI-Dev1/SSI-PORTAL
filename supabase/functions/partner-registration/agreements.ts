@@ -33,21 +33,23 @@ type Answers = Record<string, unknown>;
 const str = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const todayIST = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
+const BLANK_LINE = '____________________';
+
 /** Agreement particulars from the registration answers, or the labels of what is missing. */
 export function particularsFrom(a: Answers, companyName: string): { values: Omit<Particulars, 'agreementDate' | 'reference' | 'templateLabel'>; missing: string[] } {
   const values = {
     companyName: str(a.legal_name) || str(a.company_name) || str(companyName),
     countryState: [str(a.state), str(a.country)].filter(Boolean).join(', '),
     address: [str(a.office_address), str(a.city), str(a.postal_code)].filter(Boolean).join(', '),
-    representativeName: str(a.acceptance_full_name),
-    representativeDesignation: str(a.acceptance_designation),
+    // The MOU is shown before the Declaration: until the representative is entered, blank lines are printed
+    // (signing regenerates the MOU with the Declaration's name and designation first).
+    representativeName: str(a.acceptance_full_name) || BLANK_LINE,
+    representativeDesignation: str(a.acceptance_designation) || BLANK_LINE,
   };
   const missing: string[] = [];
   if (!values.companyName) missing.push('Company / Agency Name');
   if (!str(a.country) || !str(a.state)) missing.push('Country and State');
   if (!str(a.office_address)) missing.push('Full Office Address');
-  if (!values.representativeName) missing.push('Your full legal name (Declaration)');
-  if (!values.representativeDesignation) missing.push('Designation (Declaration)');
   return { values, missing };
 }
 
@@ -233,6 +235,8 @@ export async function publicAgreementAction(admin: SupabaseClient, action: strin
     await admin.storage.from(BUCKET).remove([path]);
     const kind = signatureImageKind(img);
     if (!kind || img.length > MAX_SIGNATURE) throw new AgreementFail(400, 'Upload the signature as a PNG or JPG image of up to 2 MB.');
+    // The MOU may have been shown before the Declaration: bring it up to date (name, designation) before signing.
+    await ensureAgreement(admin, reg, a);
     const generated = await currentFile(admin, id, 'generated');
     if (!generated) throw new AgreementFail(409, 'Open the agreement first, then sign it.');
     const { data: tpl } = await admin.from('agreement_templates').select('layout').eq('id', String(generated.template_id ?? '')).maybeSingle();
@@ -450,6 +454,11 @@ export async function staffAgreementAction(admin: SupabaseClient, user: Supabase
     if (!signer) throw new AgreementFail(403, 'Only an authorised SSI GLOBAL signatory can countersign agreements.');
     if (!ag || !['pending_review', 'approved_for_countersign'].includes(String(ag.status))) throw new AgreementFail(409, 'There is no partner-signed agreement waiting for approval.');
     const path = String(body.path ?? '');
+    // The authorised signatory's name and designation are required and printed on the executed MOU.
+    const signatoryName = str(body.signatoryName).replace(/\s+/g, ' ');
+    const signatoryDesignation = str(body.signatoryDesignation).replace(/\s+/g, ' ');
+    if (signatoryName.length < 2 || signatoryName.length > 120) throw new AgreementFail(400, 'Enter the authorised signatory name.');
+    if (signatoryDesignation.length < 2 || signatoryDesignation.length > 120) throw new AgreementFail(400, 'Enter the authorised signatory designation.');
     if (!path.startsWith(`${regId}/agreement/ssi-signature-upload-`) || path.includes('..')) throw new AgreementFail(400, 'Upload the SSI GLOBAL authorised signature first.');
     const { data: blob, error } = await admin.storage.from(BUCKET).download(path);
     if (error || !blob) throw new AgreementFail(400, 'The signature did not finish uploading. Please try again.');
@@ -465,7 +474,7 @@ export async function staffAgreementAction(admin: SupabaseClient, user: Supabase
     if (!sblob) throw new AgreementFail(503, 'The partner-signed agreement could not be loaded.');
     let out: { bytes: Uint8Array; pages: number };
     try {
-      out = await stampSignature(new Uint8Array(await sblob.arrayBuffer()), String(tpl.layout), 'ssi', img, todayIST());
+      out = await stampSignature(new Uint8Array(await sblob.arrayBuffer()), String(tpl.layout), 'ssi', img, todayIST(), { name: signatoryName, designation: signatoryDesignation });
     } catch {
       throw new AgreementFail(400, 'This image could not be used as a signature. Upload a clear PNG or JPG.');
     }
@@ -478,10 +487,11 @@ export async function staffAgreementAction(admin: SupabaseClient, user: Supabase
     const sig = await storeFile(admin, regId, 'ssi_signature', img, { name: `ssi-signature.${kind}`, pages: 1, by: me, image: kind });
     const file = await storeFile(admin, regId, 'countersigned', out.bytes, { name: `SSI-GLOBAL-Partnership-Agreement-${reg.reference}-executed.pdf`, pages: out.pages, by: me });
     await supersede(admin, regId, 'countersigned', String(file.id));
-    const { data: upd } = await admin.from('registration_agreements').update({ status: 'countersigned', countersigned_by: me, countersigned_at: new Date().toISOString(), version_flag: null, updated_at: new Date().toISOString() })
+    const { data: upd } = await admin.from('registration_agreements').update({ status: 'countersigned', countersigned_by: me, countersigned_at: new Date().toISOString(), version_flag: null, updated_at: new Date().toISOString(),
+      ssi_signatory_name: signatoryName, ssi_signatory_designation: signatoryDesignation })
       .eq('registration_id', regId).eq('status', 'approved_for_countersign').select('registration_id');
     if (!upd?.length) throw new AgreementFail(409, 'The agreement changed in the meantime. Reload and try again.');
-    await event(admin, regId, 'agreement_countersigned', { version: file.version, sha256: file.sha256, signature: sig.sha256, online: true }, me);
+    await event(admin, regId, 'agreement_countersigned', { version: file.version, sha256: file.sha256, signature: sig.sha256, online: true, signatory: signatoryName, designation: signatoryDesignation }, me);
     // 3. Approve the registration (→ Onboarded + Clients & Partnerships, 0063) when it is still under review.
     const { data: rs } = await admin.from('partner_registrations').select('status').eq('id', regId).single();
     let approved = rs?.status === 'approved' || rs?.status === 'activated';

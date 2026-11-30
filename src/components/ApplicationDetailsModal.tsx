@@ -227,6 +227,8 @@ export function ApplicationDetailsModal({ app, onClose }: { app?: Application; o
       }
     >
       <div className="space-y-6">
+        {internal && <AssignedToPanel applicationId={app.id} assignedTo={app.assignedTo ?? null}
+          onChange={() => document.querySelector<HTMLElement>('[aria-label="Assigned employee"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} />}
         {/* Progress */}
         <section className="rounded-2xl border border-line bg-canvas/60 px-4 py-5 sm:px-6">
           <div className="mb-4 flex items-center justify-between gap-3">
@@ -385,6 +387,58 @@ function ApplicationTracking({ applicationId }: { applicationId: string }) {
     <section className="rounded-2xl border border-line p-5">
       <h4 className="mb-4 font-display text-sm font-semibold text-heading">Offer, fee and visa tracking</h4>
       <TrackingEditor record={rec} opts={opts} onSaved={() => void reload()} />
+    </section>
+  );
+}
+
+interface AssignPanel {
+  assigned: { id: string; name: string; designation: string | null; department: string | null } | null;
+  can_assign: boolean;
+  history: { at: string; from: string | null; to: string | null; by: string | null; reason: string | null; department: string | null }[];
+}
+
+/** Assigned To (final specification): who, their department and designation, why, and the full history — at the top. */
+function AssignedToPanel({ applicationId, assignedTo, onChange }: { applicationId: string; assignedTo: string | null; onChange: () => void }) {
+  const [d, setD] = useState<AssignPanel | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!supabase) return;
+    let alive = true;
+    void supabase.rpc('application_assignment_panel', { p_app: applicationId }).then(({ data }) => { if (alive) setD((data ?? null) as AssignPanel | null); });
+    return () => { alive = false; };
+  }, [applicationId, assignedTo]);
+  if (!d) return null;
+  const latest = d.history[0];
+  return (
+    <section className="rounded-2xl border border-line bg-surface p-4 sm:p-5" aria-label="Assigned to">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-mute">Assigned to</div>
+          {d.assigned ? (
+            <div className="mt-0.5">
+              <span className="font-display text-base font-semibold text-heading">{d.assigned.name}</span>
+              <span className="ml-2 text-sm text-ink-soft">{[d.assigned.designation, d.assigned.department].filter(Boolean).join(' · ')}</span>
+            </div>
+          ) : <div className="mt-0.5 text-sm font-semibold text-amber-700">Not assigned yet</div>}
+          {latest?.reason && <p className="mt-1 text-sm text-ink-soft">Context: {latest.reason}</p>}
+          {latest && <p className="mt-0.5 text-xs text-ink-mute">Last change {formatDateTime(latest.at)}{latest.by ? ` by ${latest.by}` : ''}</p>}
+        </div>
+        <div className="flex gap-2">
+          {d.history.length > 0 && <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)}>{open ? 'Hide history' : `History (${d.history.length})`}</Button>}
+          {d.can_assign && <Button size="sm" variant="secondary" onClick={onChange}>{d.assigned ? 'Reassign' : 'Assign'}</Button>}
+        </div>
+      </div>
+      {open && (
+        <ol className="mt-3 space-y-2 border-t border-line pt-3 text-sm">
+          {d.history.map((h, i) => (
+            <li key={i} className="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
+              <span className="w-40 shrink-0 text-xs text-ink-mute">{formatDateTime(h.at)}</span>
+              <span className="min-w-0 flex-1 text-heading">{h.from ? `${h.from} → ` : ''}<b>{h.to ?? 'Unassigned'}</b>{h.department ? ` (${h.department})` : ''}
+                {h.by && <span className="text-ink-mute"> · by {h.by}</span>}{h.reason && <span className="block text-xs text-ink-soft">{h.reason}</span>}</span>
+            </li>
+          ))}
+        </ol>
+      )}
     </section>
   );
 }

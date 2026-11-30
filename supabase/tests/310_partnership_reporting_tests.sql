@@ -173,7 +173,7 @@ select public.add_university_partnership_note(:'up', 'Sent partnership deck', tr
 select public.save_university_partnership(:'up', '{"status": "onboarded", "note": "Agreement signed"}'::jsonb, null);
 select public.save_university_partnership(:'up', '{"status": "onboarded"}'::jsonb, null);
 select pg_temp.check(pg_temp.d('up_new_universities_contacted') = 1 and pg_temp.d('up_followups') = 1 and pg_temp.d('up_partnerships_onboarded') = 1, 'contact, follow-up and onboarding each counted once');
-select pg_temp.check((select notes like 'Met at fair%' from public.university_partnerships where id = :'up') and (select count(*) from public.university_partnership_notes where partnership_id = :'up') = 4,
+select pg_temp.check((select notes like 'Met at fair%' from public.university_partnerships where id = :'up') and (select count(*) from public.university_partnership_notes where partnership_id = :'up') = 5,  -- 4 + "linked to Education Provider" (0073)
   'free-text notes and the update history are kept');
 
 \echo '== permissions'

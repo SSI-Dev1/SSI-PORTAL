@@ -4,7 +4,7 @@
 //           Only the toggle (or Ctrl/⌘+B) changes it — the sidebar never expands on hover.
 //  768–1023 compact icon rail; the expand button opens the full menu as a drawer.
 //  <768     hidden; the top-bar menu button opens a slide-out drawer.
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { partnershipFocused } from '../lib/agencies';
 import { partnerSuccessFocused } from '../lib/clients';
@@ -85,7 +85,7 @@ const adminNav: NavSection[] = [
     { to: 'students', label: 'Students', icon: Users },
     { to: 'applications', label: 'Applications', icon: FileStack },
     { to: 'messages', label: 'Messages', icon: MessagesSquare },
-    { to: 'assessments', label: 'Assessments', icon: ClipboardCheck },
+    { to: 'assessments', label: 'Profile Assessment', icon: ClipboardCheck },
   ] },
   { id: 'catalogue', title: 'Catalogue', items: [
     { to: 'providers', label: 'Education Providers', icon: Landmark },
@@ -121,7 +121,7 @@ const staffNav: NavSection[] = [
     { to: 'students', label: 'Students', icon: Users },
     { to: 'applications', label: 'Applications', icon: FileStack },
     { to: 'messages', label: 'Messages', icon: MessagesSquare },
-    { to: 'assessments', label: 'Assessments', icon: ClipboardCheck },
+    { to: 'assessments', label: 'Profile Assessment', icon: ClipboardCheck },
     { to: 'documents', label: 'Document Verification', icon: FileCheck2 },
     { to: 'tasks', label: 'Tasks & Reminders', icon: ListTodo },
     { to: 'course-finder', label: 'Course Finder', icon: Sparkles },
@@ -279,7 +279,7 @@ const clientNav: NavSection[] = [
     { to: 'students', label: 'My Students', icon: Users },
     { to: 'applications', label: 'Applications', icon: FileStack },
     { to: 'messages', label: 'Messages', icon: MessagesSquare },
-    { to: 'assessments', label: 'Assessments', icon: ClipboardCheck },
+    { to: 'assessments', label: 'Profile Assessment', icon: ClipboardCheck },
     { to: 'course-finder', label: 'Course Finder', icon: Sparkles },
     { to: 'course-search', label: 'Advanced Course Search', icon: ListFilter },
   ] },
@@ -308,6 +308,8 @@ const partnershipNav: NavSection[] = [
     { to: 'providers', label: 'Education Providers', icon: Landmark },
     { to: 'agencies/proposals', label: 'Proposals', icon: Send },
     { to: 'agencies/registrations', label: 'Partner Registrations', icon: ClipboardCheck },
+    // Read-only Students (0072); shown only with the permission.
+    { to: 'students', label: 'Students', icon: Users },
   ] },
   { id: 'p-work', title: 'My Workspace', items: [
     { to: 'work/report', label: 'My Daily Work Report', icon: ClipboardList },
@@ -338,6 +340,7 @@ const partnerSuccessNav: NavSection[] = [
   { id: 'ps-tools', title: 'Work Tool', items: [
     { to: 'leads', label: 'Leads', icon: UserPlus },
     { to: 'students', label: 'Student List', icon: Users },
+    { to: 'assessments', label: 'Profile Assessment', icon: ClipboardCheck },
     { to: 'applications', label: 'Applications', icon: FileStack },
     { to: 'course-search', label: 'Advanced Course Search', icon: ListFilter },
     { to: 'messages', label: 'Messages', icon: MessagesSquare },
@@ -378,6 +381,7 @@ function singleWorkspaceNav(session: Session): NavSection[] {
     items: sec.items
       // Employees use My Profile in self-service; the portal Profile / Settings page would be a duplicate.
       .filter((n) => !(emp && (n.to === 'profile' || n.to === 'settings')))
+      .filter((n) => n.to !== 'students' || canOpen(session, 'students'))
       .map((n) => (relabel[n.to] ? { ...n, label: relabel[n.to] } : n))
       .filter((n) => {
         if (seenTo.has(n.to) || seenLabel.has(n.label)) return false;
@@ -477,7 +481,7 @@ interface ContentProps {
   closedSections: string[];
   onToggleSection: (id: string) => void;
   /** Sidebar customization: reorder the sections the user can see (presentation only). */
-  customize?: { onSave: (ids: string[] | null) => Promise<boolean> };
+  customize?: { onSave: (ids: string[] | null) => Promise<boolean>; onSaveItems?: (section: string, keys: string[] | null) => Promise<boolean> };
 }
 
 function SidebarContent({
@@ -550,7 +554,7 @@ function SidebarContent({
       </div>
 
       {customizing && customize ? (
-        <SidebarCustomizer sections={sections} onSave={customize.onSave} onDone={() => setCustomizing(false)} />
+        <SidebarCustomizer sections={sections} onSave={customize.onSave} onSaveItems={customize.onSaveItems} onDone={() => setCustomizing(false)} />
       ) : (
       <>
       {/* Navigation */}
@@ -637,9 +641,25 @@ function SidebarContent({
  * already see are listed — nothing new can be revealed. Save keeps it for this account on every
  * device; Cancel restores the saved order; Reset to Default restores the standard order.
  */
-function SidebarCustomizer({ sections, onSave, onDone }: { sections: NavSection[]; onSave: (ids: string[] | null) => Promise<boolean>; onDone: () => void }) {
+function SidebarCustomizer({ sections, onSave, onSaveItems, onDone }: {
+  sections: NavSection[]; onSave: (ids: string[] | null) => Promise<boolean>;
+  onSaveItems?: (section: string, keys: string[] | null) => Promise<boolean>; onDone: () => void;
+}) {
   const [first, ...rest] = sections;
   const [order, setOrder] = useState(rest.map((x) => x.id));
+  // Menu items inside each section (final specification): same moves, saved per section.
+  const initialItems = useMemo(() => Object.fromEntries(sections.map((x) => [x.id, x.items.map((i) => i.to)])), [sections]);
+  const [items, setItems] = useState<Record<string, string[]>>(initialItems);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [dragItem, setDragItem] = useState<string | null>(null);
+  const moveItem = (sec: string, from: number, to: number) => setItems((all) => {
+    const list = all[sec] ?? [];
+    if (to < 0 || to >= list.length || from === to) return all;
+    const n = [...list];
+    const [x] = n.splice(from, 1);
+    n.splice(to, 0, x);
+    return { ...all, [sec]: n };
+  });
   const [dragging, setDragging] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -653,7 +673,14 @@ function SidebarCustomizer({ sections, onSave, onDone }: { sections: NavSection[
   });
   const finish = async (ids: string[] | null) => {
     setBusy(true); setError('');
-    const ok = await onSave(ids);
+    let ok = await onSave(ids);
+    if (ok && onSaveItems) {
+      for (const sec of sections) {
+        const now = ids === null ? null : items[sec.id];
+        const changed = ids === null || (now ?? []).join('|') !== (initialItems[sec.id] ?? []).join('|');
+        if (changed && sec.items.length > 1) ok = (await onSaveItems(sec.id, now)) && ok;
+      }
+    }
     setBusy(false);
     if (ok) onDone(); else setError('Not saved — check your connection and try again.');
   };
@@ -671,7 +698,8 @@ function SidebarCustomizer({ sections, onSave, onDone }: { sections: NavSection[
           const sec = byId.get(id);
           if (!sec) return null;
           return (
-            <li key={id} draggable onDragStart={(e) => { setDragging(id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); }}
+            <Fragment key={id}>
+            <li draggable onDragStart={(e) => { setDragging(id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); }}
               onDragEnd={() => setDragging(null)}
               onDragOver={(e) => { e.preventDefault(); if (dragging && dragging !== id) { const from = order.indexOf(dragging); if (from >= 0) move(from, i); } }}
               onDrop={(e) => { e.preventDefault(); setDragging(null); }}
@@ -679,13 +707,41 @@ function SidebarCustomizer({ sections, onSave, onDone }: { sections: NavSection[
               <span className="flex h-8 w-6 shrink-0 cursor-grab items-center justify-center text-ink-mute active:cursor-grabbing" aria-hidden><GripVertical className="h-4 w-4" /></span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium text-heading">{sec.title}</span>
-                <span className="block truncate text-[11px] text-ink-mute">{sec.items.map((x) => x.label).join(' · ')}</span>
+                {sec.items.length > 1 && onSaveItems ? (
+                  <button type="button" aria-expanded={expanded === id} onClick={() => setExpanded(expanded === id ? null : id)}
+                    className="block max-w-full truncate text-left text-[11px] font-semibold text-rust hover:underline">{expanded === id ? 'Done arranging items' : `Arrange ${sec.items.length} items`}</button>
+                ) : <span className="block truncate text-[11px] text-ink-mute">{sec.items.map((x) => x.label).join(' · ')}</span>}
               </span>
               <button type="button" aria-label={`Move ${sec.title} up`} disabled={i === 0} onClick={() => move(i, i - 1)}
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-mute hover:bg-canvas hover:text-heading disabled:opacity-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 md:h-8 md:w-8"><ChevronUp className="h-4 w-4" /></button>
               <button type="button" aria-label={`Move ${sec.title} down`} disabled={i === order.length - 1} onClick={() => move(i, i + 1)}
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-mute hover:bg-canvas hover:text-heading disabled:opacity-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 md:h-8 md:w-8"><ChevronDown className="h-4 w-4" /></button>
             </li>
+            {expanded === id && (
+              <li className="ml-2">
+                <ol className="space-y-1" aria-label={`${sec.title} items`}>
+                  {(items[id] ?? []).map((key, j, list) => {
+                    const it = sec.items.find((x) => x.to === key);
+                    if (!it) return null;
+                    return (
+                      <li key={key} draggable onDragStart={(e) => { e.stopPropagation(); setDragItem(key); e.dataTransfer.effectAllowed = 'move'; }}
+                        onDragEnd={() => setDragItem(null)}
+                        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); if (dragItem && dragItem !== key) { const from = list.indexOf(dragItem); if (from >= 0) moveItem(id, from, j); } }}
+                        onDrop={(e) => { e.preventDefault(); e.stopPropagation(); setDragItem(null); }}
+                        className={cn('flex items-center gap-1 rounded-lg border bg-surface py-1 pl-1.5 pr-0.5 text-[13px]', dragItem === key ? 'border-brand-300 opacity-60' : 'border-line')}>
+                        <GripVertical className="h-3.5 w-3.5 shrink-0 cursor-grab text-ink-mute" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate text-heading">{it.label}</span>
+                        <button type="button" aria-label={`Move ${it.label} up`} disabled={j === 0} onClick={() => moveItem(id, j, j - 1)}
+                          className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-ink-mute hover:bg-canvas disabled:opacity-30"><ChevronUp className="h-3.5 w-3.5" /></button>
+                        <button type="button" aria-label={`Move ${it.label} down`} disabled={j === list.length - 1} onClick={() => moveItem(id, j, j + 1)}
+                          className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-ink-mute hover:bg-canvas disabled:opacity-30"><ChevronDown className="h-3.5 w-3.5" /></button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </li>
+            )}
+            </Fragment>
           );
         })}
       </ol>

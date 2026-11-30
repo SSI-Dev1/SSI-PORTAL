@@ -1,7 +1,7 @@
 // node --test scripts/sidebarOrder.test.ts — saved sidebar order only sorts permitted sections.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { orderSections } from '../src/lib/navOrder.ts';
+import { orderItems, orderSections } from '../src/lib/navOrder.ts';
 
 const S = (...ids: string[]) => ids.map((id) => ({ id }));
 const ids = (x: { id: string }[]) => x.map((s) => s.id);
@@ -27,4 +27,13 @@ test('every section appears exactly once', () => {
   const out = ids(orderSections(def, ['ps-self', 'ps-self', 'ps-tools']));
   assert.equal(new Set(out).size, out.length);
   assert.equal(out.length, def.length);
+});
+
+test('item order inside a section: saved order applied, unknown and hidden items handled (final spec)', () => {
+  const secs = [{ id: 'work', items: [{ to: 'tasks' }, { to: 'leads' }, { to: 'students' }] }, { id: 'self', items: [{ to: 'profile' }] }];
+  const out = orderItems(secs, { work: ['students', 'admin-only', 'tasks'] });
+  assert.deepEqual(out[0].items.map((x) => x.to).sort(), ['leads', 'students', 'tasks'], 'nothing added or lost');
+  assert.equal(out[0].items[0].to, 'students', 'saved first item first');
+  assert.ok(out[0].items.map((x) => x.to).indexOf('tasks') > out[0].items.map((x) => x.to).indexOf('students'), 'saved relative order kept');
+  assert.deepEqual(orderItems(secs, undefined), secs, 'no saved order: unchanged');
 });

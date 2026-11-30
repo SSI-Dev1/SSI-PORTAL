@@ -5,10 +5,12 @@
 // server function (permissions, history, report credit); lists update through realtime.
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRightLeft, CalendarPlus, CheckCircle2, FilePlus2, MoreHorizontal, Pencil, PhoneCall, PhoneMissed, Plus, StickyNote, UserCheck, UserPlus, UserX, VolumeX } from 'lucide-react';
+import { ArrowRightLeft, ListChecks, Trash2, CalendarPlus, CheckCircle2, FilePlus2, MoreHorizontal, Pencil, PhoneCall, PhoneMissed, Plus, StickyNote, UserCheck, UserPlus, UserX, VolumeX } from 'lucide-react';
 import { Alert, Badge, Button, Card, DatePicker, EmptyState, Field, FilterSelect, Input, Menu, Modal, PageHeader, Pagination, SearchInput, Segmented, Select, Table, Tabs, Textarea, TimePicker, usePaged } from '../../components/ui';
 import { useToast } from '../../components/feedback';
 import { ContactCorrection } from '../../components/ContactCorrection';
+import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
+import { PermanentDeleteDialog } from '../../components/PermanentDelete';
 import { ApplicationForm } from '../../components/forms/ApplicationForm';
 import { useStore } from '../../store/store';
 import { matches } from '../../lib/utils';
@@ -244,6 +246,10 @@ function LeadProfile({ l, staffName, partnerName, onClose, onEdit }: {
   const [converting, setConverting] = useState<null | 'student' | 'application'>(null);
   const [appFor, setAppFor] = useState<string | null>(null);
   const [correcting, setCorrecting] = useState(false);
+  // Assign / Escalate (everyone who sees the lead) and permanent delete (Admin only) — server-checked.
+  const [task, setTask] = useState(false);
+  const [taskRev, setTaskRev] = useState(0);
+  const [deleting, setDeleting] = useState(false);
   const superAdmin = session?.userRole === 'super_admin';
   const converted = l.stage === 'converted';
   const closed = l.stage === 'closed';
@@ -271,6 +277,8 @@ function LeadProfile({ l, staffName, partnerName, onClose, onEdit }: {
       subtitle={<span className="flex flex-wrap items-center gap-2">{l.reference}<Badge tone={LEAD_STAGE[l.stage].tone}>{LEAD_STAGE[l.stage].label}</Badge><Badge tone={LEAD_QUEUE[q].tone} dot>{LEAD_QUEUE[q].label}</Badge></span>}
       footer={<>
         <Button variant="ghost" onClick={onClose}>Close</Button>
+        {superAdmin && !session?.previewOf && <Button variant="ghost" icon={Trash2} className="text-red-600 sm:mr-auto" onClick={() => setDeleting(true)}>Delete</Button>}
+        {canRaiseRecordTasks(session) && <Button variant="secondary" icon={ListChecks} onClick={() => setTask(true)}>Assign or escalate</Button>}
         {!converted && <Button variant="secondary" icon={Pencil} onClick={onEdit}>Edit details</Button>}
         {converted && l.student_id ? (
           <Button variant="secondary" onClick={() => { onClose(); navigate(`../students/${l.student_id}`, { relative: 'path' }); }}>Open student</Button>
@@ -352,6 +360,9 @@ function LeadProfile({ l, staffName, partnerName, onClose, onEdit }: {
         onDone={(sid) => { setConverting(null); void actions.reload(['students']); if (converting === 'application') setAppFor(sid); }} />}
       {appFor && <ApplicationForm open onClose={() => setAppFor(null)} studentId={appFor} />}
       {correcting && <ContactCorrection name={l.name} current={l.contact_status} onClose={() => setCorrecting(false)} onSave={(to, reason) => setContact(to, reason)} />}
+      {canRaiseRecordTasks(session) && <RecordTaskHistory leadId={l.id} rev={taskRev} className="mt-5" />}
+      <RecordTaskModal open={task} onClose={() => setTask(false)} leadId={l.id} recordLabel={`Lead ${l.reference} · ${l.name}`} onSaved={() => setTaskRev((n) => n + 1)} />
+      {deleting && <PermanentDeleteDialog kind="lead" ids={[l.id]} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); toast.success('Lead deleted', l.name); onClose(); }} />}
     </Modal>
   );
 }

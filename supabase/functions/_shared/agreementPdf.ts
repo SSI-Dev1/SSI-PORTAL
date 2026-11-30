@@ -35,6 +35,8 @@ export interface AgreementLayout {
   partnerSignature: { page: number; x: number; y: number; w: number; h: number };
   partnerDate: { page: number; x: number; y: number };
   ssiSignature: { page: number; x: number; y: number; w: number; h: number };
+  /** The template's own SSI signatory lines ("Name: …", "Designation: …"), replaced by the countersigning person's. */
+  ssiSignatoryLines?: { page: number; x: number; nameY: number; designationY: number; w: number; size: number };
 }
 
 // "MEMORANDUM OF UNDERSTANDING / STRATEGIC RECRUITMENT PARTNER AGREEMENT" — Domestic, 13 pages
@@ -51,6 +53,8 @@ export const LAYOUTS: Record<string, AgreementLayout> = {
     partnerSignature: { page: 12, x: 150, y: 96, w: 180, h: 42 },
     partnerDate: { page: 12, x: 84, y: 141.6 },
     ssiSignature: { page: 12, x: 150, y: 248, w: 180, h: 42 },
+    // "Name: Abhirami AG" at (52.5, 323.1) and "Designation: Chief Business Officer" at (52.5, 308.1), 11.2 pt.
+    ssiSignatoryLines: { page: 12, x: 52.5, nameY: 323.1, designationY: 308.1, w: 300, size: 11.2 },
   },
 };
 
@@ -228,7 +232,8 @@ const longDate = (iso: string) => {
  * signing date next to "Date:") or SSI GLOBAL's countersignature (with the SSI date). Nothing else in
  * the document changes; the image is scaled to fit its box, keeping its proportions.
  */
-export async function stampSignature(agreement: Uint8Array, layoutId: string, who: 'partner' | 'ssi', image: Uint8Array, dateIso: string): Promise<{ bytes: Uint8Array; pages: number }> {
+export async function stampSignature(agreement: Uint8Array, layoutId: string, who: 'partner' | 'ssi', image: Uint8Array, dateIso: string,
+                                     signatory?: { name: string; designation: string }): Promise<{ bytes: Uint8Array; pages: number }> {
   const layout = LAYOUTS[layoutId];
   if (!layout) throw new Error('UNKNOWN_LAYOUT');
   const kind = signatureImageKind(image);
@@ -248,6 +253,15 @@ export async function stampSignature(agreement: Uint8Array, layoutId: string, wh
     whiteOut(doc.getPages()[b.page], b);
     // "Date:" stays from the template; the value goes where the template's own date was.
     drawFitted(doc.getPages()[b.page], font, longDate(dateIso), b.x + 3, b.y + 5, b.w + 90);
+    // The authorised signatory who countersigned (name and designation entered at approval).
+    const l = layout.ssiSignatoryLines;
+    if (l && signatory) {
+      const pg = doc.getPages()[l.page];
+      for (const [y, label, value] of [[l.nameY, 'Name', signatory.name], [l.designationY, 'Designation', signatory.designation]] as const) {
+        whiteOut(pg, { x: l.x - 1, y: y - 3.5, w: l.w, h: l.size + 3.5 });
+        drawFitted(pg, font, encodable(font, `${label}: ${value}`), l.x, y, l.w - 2, l.size);
+      }
+    }
   }
   const bytes = await doc.save();
   return { bytes, pages: doc.getPageCount() };

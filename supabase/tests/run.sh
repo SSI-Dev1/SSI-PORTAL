@@ -86,6 +86,9 @@ PSQL=(psql -h "$DIR" -p "$PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -q)
 "${PSQL[@]}" -f migrations/0069_standard_onboarding_signing.sql
 "${PSQL[@]}" -f migrations/0070_students_applications_dashboard.sql
 "${PSQL[@]}" -f migrations/0071_application_messaging_files.sql
+"${PSQL[@]}" -f migrations/0072_onboarding_approval_assignment.sql
+"${PSQL[@]}" -f migrations/0073_providers_leads_universities.sql
+"${PSQL[@]}" -f migrations/0074_profile_assessment.sql
 "${PSQL[@]}" -f seed.sql
 "${PSQL[@]}" -f tests/10_rls_tests.sql
 "${PSQL[@]}" -f tests/20_account_tests.sql
@@ -148,6 +151,9 @@ PSQL=(psql -h "$DIR" -p "$PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -q)
 "${PSQL[@]}" -f tests/540_standard_onboarding_tests.sql
 "${PSQL[@]}" -f tests/550_students_apps_dashboard_tests.sql
 "${PSQL[@]}" -f tests/560_application_messaging_files_tests.sql
+"${PSQL[@]}" -f tests/570_onboarding_approval_assignment_tests.sql
+"${PSQL[@]}" -f tests/580_providers_leads_universities_tests.sql
+"${PSQL[@]}" -f tests/590_profile_assessment_tests.sql
 # Optional: an extra local-only SQL file (e.g. a real-data import check that is never committed).
 if [ -n "${EXTRA_SQL:-}" ]; then "${PSQL[@]}" -f "$EXTRA_SQL"; fi
 # Optional: dump the imported CourseFinder records for scripts/verify-coursefinder.py.

@@ -30,7 +30,7 @@ export default function ShellDemo() {
   // Customize Sidebar in the harness: kept in memory only (the app saves it to the account).
   const [order, setOrder] = useState<string[] | null>(null);
   const shared = {
-    customize: { onSave: async (ids: string[] | null) => { setOrder(ids); return true; } },
+    customize: { onSave: async (ids: string[] | null) => { setOrder(ids); return true; }, onSaveItems: async () => true },
     sections: orderSections(navFor((as && !client ? {
       role: as.role, userRole: as.userRole, userId: 'demo', name: 'Demo Employee', email: 'demo@example.com', title: as.title,
       permissions: as.permissions, partnerModules: [], employee: true, hasTeam: as.hasTeam, designations: [],

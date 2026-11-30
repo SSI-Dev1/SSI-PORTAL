@@ -370,14 +370,15 @@ function StudentApplicationFiles({ studentId, studentName, refs }: { studentId: 
   const { rows } = useApplicationFiles({ studentId });
   if (!rows || rows.length === 0) return null;
   const groups = new Map<string, typeof rows>();
-  rows.forEach((f) => groups.set(f.application_id, [...(groups.get(f.application_id) ?? []), f]));
+  // Documents of an assessment that has not moved to an application yet are grouped under "Profile assessment".
+  rows.forEach((f) => { const k = f.application_id ?? 'assessment'; groups.set(k, [...(groups.get(k) ?? []), f]); });
   return (
     <Card className="mt-6">
       <CardHeader title="Application documents" subtitle="Shared in each application's messages or added with the application" />
       <div className="space-y-5 px-5 pb-5">
         {[...groups.entries()].map(([appId, files]) => (
           <div key={appId}>
-            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-mute">{refs.get(appId) ?? 'Application'}</h4>
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-mute">{appId === 'assessment' ? 'Profile assessment' : refs.get(appId) ?? 'Application'}</h4>
             <div className="grid gap-2 md:grid-cols-2">
               {files.map((f) => <AttachmentCard key={f.id} file={f} studentName={studentName} appRef={refs.get(appId)?.split(' · ')[0] || null} />)}
             </div>

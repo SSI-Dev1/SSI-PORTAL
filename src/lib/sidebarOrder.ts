@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../auth/auth';
 
-type Orders = Record<string, string[]>;
+// sets → section order; "__items" → set → section → item order (0073).
+type Orders = Record<string, string[]> & { __items?: Record<string, Record<string, string[]>> };
 const cacheKey = (userId: string) => `ssi-sidebar-order:${userId}`;
 
 function readCache(userId?: string): Orders {
@@ -55,7 +56,25 @@ export function useSidebarOrder(userId?: string) {
     return true;
   }, [orders, userId]);
 
-  return { orders, save };
+  /** Saves the item order of one section (null = default). */
+  const saveItems = useCallback(async (set: string, section: string, keys: string[] | null): Promise<boolean> => {
+    if (!userId) return false;
+    const before = orders;
+    const items = { ...(orders.__items ?? {}) };
+    const forSet = { ...(items[set] ?? {}) };
+    if (keys?.length) forSet[section] = keys; else delete forSet[section];
+    items[set] = forSet;
+    const next = { ...orders, __items: items } as Orders;
+    setOrders(next);
+    writeCache(userId, next);
+    if (!supabase) return true;
+    const { data, error } = await supabase.rpc('save_sidebar_items', { p_set: set, p_section: section, p_order: keys ?? [] });
+    if (error) { setOrders(before); writeCache(userId, before); return false; }
+    if (data && typeof data === 'object') { setOrders(data as Orders); writeCache(userId, data as Orders); }
+    return true;
+  }, [orders, userId]);
+
+  return { orders, save, saveItems };
 }
 
-export { orderSections } from './navOrder';
+export { orderSections, orderItems } from './navOrder';

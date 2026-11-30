@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Ban, BookOpen, ExternalLink, FileSpreadsheet, Landmark, MapPin, Pencil, Plus, Power, Trophy } from 'lucide-react';
+import { Ban, BookOpen, ExternalLink, FileSpreadsheet, Handshake, Landmark, ListChecks, MapPin, Pencil, Plus, Power, Trash2, Trophy } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, EmptyState, FilterSelect, PageHeader, SearchInput } from '../../components/ui';
 import { useToast } from '../../components/feedback';
 import { CatalogueImportDialog, UniversityForm } from '../../components/catalogue';
@@ -9,6 +9,9 @@ import type { University } from '../../data/types';
 import { countryFlag, matches } from '../../lib/utils';
 import { commissionCaps } from '../../lib/commissions';
 import { supabase } from '../../auth/auth';
+import { RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
+import { PermanentDeleteDialog } from '../../components/PermanentDelete';
+import { canManageRegistrations } from '../../auth/roles';
 
 export default function Providers() {
   const { db, actions, session } = useStore();
@@ -17,6 +20,19 @@ export default function Providers() {
   const toast = useToast();
   const [params] = useSearchParams();
   const canManage = session?.userRole === 'super_admin' || (session?.permissions ?? []).includes('catalogue');
+  // Assign / Escalate: Admin, Senior IRM and Partnership Officers (server: provider_work_access). Delete: Admin only.
+  const canWork = canRaiseRecordTasks(session) && (session?.userRole === 'super_admin' || (session?.permissions ?? []).includes('agency_outreach') || canManageRegistrations(session));
+  const isSuper = session?.userRole === 'super_admin' && !session?.previewOf;
+  const [taskFor, setTaskFor] = useState<University | null>(null);
+  const [deleting, setDeleting] = useState<University | null>(null);
+  // The University Partnership behind a provider (contact person, activity), for partnership staff.
+  const [partnerships, setPartnerships] = useState<Map<string, { id: string; reference: string; contact_person: string | null; email: string | null; phone: string | null }>>(new Map());
+  useEffect(() => {
+    if (!canWork || !supabase) return;
+    void supabase.from('university_partnerships').select('id, reference, contact_person, email, phone, university_id').not('university_id', 'is', null).limit(2000)
+      .then(({ data }) => setPartnerships(new Map(((data ?? []) as { id: string; reference: string; contact_person: string | null; email: string | null; phone: string | null; university_id: string }[])
+        .map((r) => [r.university_id, r]))));
+  }, [canWork, db.universities.length]);
   const [q, setQ] = useState(params.get('q') ?? '');
   const [country, setCountry] = useState('');
   const [editing, setEditing] = useState<University | undefined>();
@@ -102,12 +118,20 @@ export default function Providers() {
                   {(u.moiAccepted?.length ?? 0) > 0 && <Badge tone="teal">MOI list · {u.moiAccepted!.length}</Badge>}
                 </div>
                 {u.casDeposit && <p className="mt-3 text-xs text-ink-soft"><b className="text-heading">CAS deposit:</b> {u.casDeposit}</p>}
+                {partnerships.get(u.id) && (() => { const up = partnerships.get(u.id)!; return (
+                  <button type="button" onClick={() => navigate(`${base}/university-partnerships?open=${up.id}`)}
+                    className="mt-3 flex w-full items-center gap-2 rounded-xl border border-line px-3 py-2 text-left text-xs text-ink-soft hover:border-brand-200">
+                    <Handshake className="h-3.5 w-3.5 shrink-0 text-rust" />
+                    <span className="min-w-0 flex-1 truncate">University Partnership {up.reference}{up.contact_person ? ` · ${up.contact_person}` : ''}{up.email ? ` · ${up.email}` : ''}</span>
+                  </button>); })()}
                 <div className="mt-4 grid grid-cols-2 gap-2 text-center">
                   <div className="rounded-xl bg-canvas py-2"><div className="font-display text-lg font-semibold text-heading">{courses.length}</div><div className="text-[11px] text-ink-mute">Courses</div></div>
                   <div className="rounded-xl bg-canvas py-2"><div className="font-display text-lg font-semibold text-heading">{apps.length}</div><div className="text-[11px] text-ink-mute">Applications</div></div>
                 </div>
                 <div className="mt-4 flex gap-2">
                   <Button size="sm" variant="secondary" icon={BookOpen} className="flex-1" onClick={() => navigate(`${base}/courses?university=${u.id}`)}>View courses</Button>
+                  {canWork && <Button size="sm" variant="ghost" icon={ListChecks} aria-label={`Assign or escalate ${u.name}`} title="Assign task or escalate" onClick={() => setTaskFor(u)} />}
+                  {isSuper && <Button size="sm" variant="ghost" icon={Trash2} aria-label={`Delete ${u.name}`} title="Delete permanently" className="text-red-600" onClick={() => setDeleting(u)} />}
                   {u.website && (
                     <a href={`https://${u.website.replace(/^https?:\/\//, '')}`} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1 rounded-lg px-3 text-[13px] font-semibold text-ink-soft hover:bg-canvas hover:text-heading">
                       Website <ExternalLink className="h-3 w-3" />
@@ -134,6 +158,8 @@ export default function Providers() {
       )}
       {canManage && <UniversityForm open={open} university={editing} onClose={() => setOpen(false)} onCreated={afterCreate} />}
       {canManage && <CatalogueImportDialog open={importOpen} onClose={() => setImportOpen(false)} />}
+      <RecordTaskModal open={!!taskFor} onClose={() => setTaskFor(null)} universityId={taskFor?.id} recordLabel={taskFor ? `Education Provider · ${taskFor.name} (${taskFor.country})` : ''} />
+      {deleting && <PermanentDeleteDialog kind="provider" ids={[deleting.id]} onClose={() => setDeleting(null)} onDeleted={() => { setDeleting(null); toast.success('Provider deleted', deleting.name); }} />}
     </>
   );
 }

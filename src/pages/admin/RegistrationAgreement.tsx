@@ -7,6 +7,7 @@ import { CheckCircle2, Download, Eye, FileSignature, FileUp, Loader2, MessageSqu
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, DatePicker, Field, Input, Modal, Select, Textarea } from '../../components/ui';
 import { useToast } from '../../components/feedback';
 import { supabase } from '../../auth/auth';
+import { useStore } from '../../store/store';
 import { serverMessage } from '../../data/hr';
 
 export type AgreementStatus = 'not_generated' | 'template_missing' | 'annexure_missing' | 'ready' | 'partner_signed' | 'pending_review' | 'changes_requested'
@@ -22,7 +23,7 @@ export const AGREEMENT_STATUS: Record<AgreementStatus, { label: string; tone: 's
 export interface RegistrationAgreement {
   registration_id: string; status: AgreementStatus; agency_type: string | null; template_id: string | null; agreement_date: string | null;
   annexure_resolution: string | null; reviewer: string | null; review: { reasons?: string[]; note?: string | null; at?: string } | null;
-  countersigned_by: string | null; countersigned_at: string | null; version_flag: string | null; sent_at: string | null; email_status: string | null; email_detail: string | null;
+  countersigned_by: string | null; countersigned_at: string | null; ssi_signatory_name?: string | null; ssi_signatory_designation?: string | null; version_flag: string | null; sent_at: string | null; email_status: string | null; email_detail: string | null;
   completed_at: string | null; updated_at: string;
 }
 interface AgreementFile {
@@ -193,6 +194,10 @@ export function AgreementPanel({ registrationId, regStatus, staffName, isSuper, 
             <Button size="sm" variant="ghost" icon={FileUp} disabled={!!busy} loading={busy === 'countersign'}
               onClick={() => pick((f) => void run('countersign', uploadPdf(f, 'countersign_upload_url', 'attach_countersigned', { registrationId }), 'Countersigned agreement saved'))}>Upload countersigned PDF instead</Button>
           </> : <p className="self-center text-xs text-ink-mute">Waiting for an authorised SSI GLOBAL signatory to countersign.</p>)}
+          {(status === 'countersigned' || status === 'sent' || status === 'completed') && ag?.countersigned_at && (
+            <p className="w-full text-xs text-ink-soft">Approved and countersigned {fmt(ag.countersigned_at)}{ag.countersigned_by ? ` by ${staffName(ag.countersigned_by)}` : ''}
+              {ag.ssi_signatory_name ? ` · authorised signatory ${ag.ssi_signatory_name}${ag.ssi_signatory_designation ? ` (${ag.ssi_signatory_designation})` : ''}` : ''}. No further approval is needed.</p>
+          )}
           {(status === 'countersigned' || status === 'sent' || status === 'completed') && final && <>
             <Button size="sm" variant="secondary" icon={Download} onClick={() => void open(final, true)}>Download final</Button>
             <Button size="sm" icon={Send} onClick={() => setDialog('send')}>{status === 'countersigned' ? 'Send Countersigned Agreement' : 'Send again'}</Button>
@@ -339,9 +344,14 @@ export function AgreementTemplatesModal({ open, onClose }: { open: boolean; onCl
  */
 function CountersignDialog({ registrationId, onClose, onDone }: { registrationId: string; onClose: () => void; onDone: (link: string | null) => void }) {
   const toast = useToast();
+  const { session } = useStore();
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [ok, setOk] = useState(false);
+  // Authorised signatory: printed on the executed MOU (prefilled with the signed-in person, editable).
+  const [signName, setSignName] = useState(session?.name ?? '');
+  const [signTitle, setSignTitle] = useState(session?.title ?? '');
+  const detailsOk = signName.trim().length >= 2 && signTitle.trim().length >= 2;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
@@ -354,13 +364,14 @@ function CountersignDialog({ registrationId, onClose, onDone }: { registrationId
     setFile(f); setUrl(URL.createObjectURL(f));
   };
   const submit = async () => {
-    if (!file || !ok || busy || !supabase) return;
+    if (!file || !ok || !detailsOk || busy || !supabase) return;
     setBusy(true); setErr('');
     const u = await fn<{ path: string; uploadToken: string }>({ action: 'ssi_signature_upload_url', registrationId, size: file.size });
     if (!u.ok) { setBusy(false); return setErr(u.error); }
     const up = await supabase.storage.from('partner-registration-files').uploadToSignedUrl(u.data.path, u.data.uploadToken, file, { contentType: file.type });
     if (up.error) { setBusy(false); return setErr('The upload failed. Please try again.'); }
-    const r = await fn<{ approved: boolean; emailStatus: string; detail: string | null; link: string }>({ action: 'approve_and_countersign', registrationId, path: u.data.path });
+    const r = await fn<{ approved: boolean; emailStatus: string; detail: string | null; link: string }>({ action: 'approve_and_countersign', registrationId, path: u.data.path,
+      signatoryName: signName.trim(), signatoryDesignation: signTitle.trim() });
     setBusy(false);
     if (!r.ok) return setErr(r.error);
     toast.success('Approved and countersigned', r.data.emailStatus === 'accepted'
@@ -369,8 +380,16 @@ function CountersignDialog({ registrationId, onClose, onDone }: { registrationId
     onDone(r.data.emailStatus === 'accepted' ? null : r.data.link);
   };
   return (
-    <Modal open onClose={onClose} title="Approve and countersign" subtitle="Upload the SSI GLOBAL organisation authorised signature, then submit." dirty={!!file}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button icon={ShieldCheck} disabled={!file || !ok || busy} loading={busy} onClick={() => void submit()}>Submit</Button></>}>
+    <Modal open onClose={onClose} title="Approve and countersign" subtitle="Enter the authorised signatory, upload the SSI GLOBAL organisation signature, then submit." dirty={!!file}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button icon={ShieldCheck} disabled={!file || !ok || !detailsOk || busy} loading={busy} onClick={() => void submit()}>Submit</Button></>}>
+      <div className="mb-4 grid gap-3 sm:grid-cols-2">
+        <Field label="Authorised Signatory Name" required>
+          <Input value={signName} maxLength={120} onChange={(e) => setSignName(e.target.value)} placeholder="Full name" />
+        </Field>
+        <Field label="Authorised Signatory Designation" required>
+          <Input value={signTitle} maxLength={120} onChange={(e) => setSignTitle(e.target.value)} placeholder="e.g. Chief Business Officer" />
+        </Field>
+      </div>
       <Field label="SSI GLOBAL Organization Authorized Signature" required hint="PNG or JPG, up to 2 MB. It is placed on SSI GLOBAL's signature line with today's date.">
         <input type="file" accept="image/png,image/jpeg" aria-label="SSI GLOBAL Organization Authorized Signature" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }}
           className="block w-full text-sm text-ink file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-rust dark:file:bg-brand-500/10" />

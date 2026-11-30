@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Students from './shared/Students';
 import Applications from './shared/Applications';
+import Assessments from './shared/Assessments';
 import { StoreContext, useStore } from '../store/store';
 import { setDemoDashboardApi, type AppRecord, type RecordFilters } from '../lib/appRecords';
 import type { Session } from '../data/types';
@@ -95,7 +96,7 @@ const api = (fn: string, args: Record<string, unknown>) => {
 };
 
 export default function DashboardDemo() {
-  const page = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('page') === 'applications' ? 'applications' : 'students';
+  const page = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('page') ?? 'students';
   const [ready, setReady] = useState(false);
   useEffect(() => { setDemoDashboardApi(api); setReady(true); return () => setDemoDashboardApi(null); }, []);
   const real = useStore();
@@ -109,7 +110,7 @@ export default function DashboardDemo() {
     <StoreContext.Provider value={store}>
         <div className="min-h-screen bg-canvas px-4 py-6 sm:px-6 lg:px-10">
           <p className="mb-4 rounded-xl border border-dashed border-line px-3 py-2 text-xs text-ink-mute">Development harness — sample data only, no server.</p>
-          {page === 'applications' ? <Applications /> : <Students />}
+          {page === 'applications' ? <Applications /> : page === 'assessments' ? <Assessments /> : <Students />}
         </div>
     </StoreContext.Provider>
   );

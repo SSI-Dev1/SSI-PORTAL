@@ -60,7 +60,8 @@ insert into public.employees (id, employee_code, designation_id, department_id, 
 
 \echo '== permission catalogue and designation (0067: Partnership Officers have no Students module)'
 select pg_temp.check('students_view' = any (public.staff_modules()), 'students_view stays a valid permission (no Unknown permission)');
-select pg_temp.check((select not (default_permissions && array['students', 'students_view']) from public.designations where id = 'partnership_officer'), 'Partnership Officer designation: no Students');
+-- 0072 (final specification): read-only Students is back for Partnership Officers; the full module is not.
+select pg_temp.check((select 'students_view' = any (default_permissions) and not ('students' = any (default_permissions)) from public.designations where id = 'partnership_officer'), 'Partnership Officer designation: read-only Students only (0072)');
 -- an account that was given students_view before 0067: the 0067 statement removes it
 update public.profiles set permissions = array_append(permissions, 'students_view') where id = :ofc;
 update public.profiles p set permissions = array_remove(array_remove(p.permissions, 'students_view'), 'students') from public.employees e

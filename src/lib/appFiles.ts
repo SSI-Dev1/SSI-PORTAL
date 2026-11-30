@@ -9,8 +9,9 @@ export const APP_FILES_BUCKET = 'application-files';
 
 export interface AppFile {
   id: string;
-  application_id: string;
-  student_id: string;
+  application_id: string | null;
+  assessment_id?: string | null;
+  student_id: string | null;
   doc_name: string;
   doc_type: string;
   description: string | null;
@@ -19,13 +20,13 @@ export interface AppFile {
   mime: string;
   storage_path: string;
   internal: boolean;
-  source: 'message' | 'application_form' | 'escalation';
+  source: 'message' | 'application_form' | 'escalation' | 'assessment';
   uploader_name: string;
   uploader_role: string;
   uploader_org: string;
   created_at: string;
 }
-export const FILE_COLUMNS = 'id, application_id, student_id, doc_name, doc_type, description, file_name, size, mime, storage_path, internal, source, uploader_name, uploader_role, uploader_org, created_at';
+export const FILE_COLUMNS = 'id, application_id, assessment_id, student_id, doc_name, doc_type, description, file_name, size, mime, storage_path, internal, source, uploader_name, uploader_role, uploader_org, created_at';
 
 /** A file chosen in a form, with the name / type the user gives it. */
 export interface PendingFile {
@@ -73,10 +74,10 @@ export async function openApplicationFile(f: Pick<AppFile, 'storage_path' | 'fil
 }
 
 /** Documents of one application or of all applications of a student (whatever this user may see). */
-export function useApplicationFiles(ref: { applicationId?: string; studentId?: string }) {
+export function useApplicationFiles(ref: { applicationId?: string; studentId?: string; assessmentId?: string }) {
   const [rows, setRows] = useState<AppFile[] | null>(null);
-  const key = ref.applicationId ?? ref.studentId ?? '';
-  const col = ref.applicationId ? 'application_id' : 'student_id';
+  const key = ref.applicationId ?? ref.assessmentId ?? ref.studentId ?? '';
+  const col = ref.applicationId ? 'application_id' : ref.assessmentId ? 'assessment_id' : 'student_id';
   const load = useCallback(async () => {
     if (!supabase || !key) { setRows([]); return; }
     const { data, error } = await supabase.from('application_files').select(FILE_COLUMNS).eq(col, key).eq('uploaded', true).order('created_at', { ascending: false }).limit(200);
@@ -94,5 +95,24 @@ export function useApplicationFiles(ref: { applicationId?: string; studentId?: s
 }
 
 export const SOURCE_LABEL: Record<AppFile['source'], string> = {
-  message: 'Shared in messages', application_form: 'Added with the application', escalation: 'Escalation document',
+  message: 'Shared in messages', application_form: 'Added with the application', escalation: 'Escalation document', assessment: 'From the profile assessment',
 };
+
+/** Uploads one document for a Profile Assessment (0074); it becomes the application's document after the move. */
+export async function uploadAssessmentFile(assessmentId: string, p: PendingFile) {
+  if (!supabase) throw new Error('Not configured');
+  const prepared = await prepareUpload(p.file);
+  const { data, error } = await supabase.rpc('create_assessment_file', {
+    p_assessment: assessmentId, p_doc_name: p.docName.trim() || p.docType, p_doc_type: p.docType, p_description: p.description.trim() || null,
+    p_file_name: prepared.safeName, p_size: p.file.size, p_mime: prepared.mime, p_request: p.key,
+  });
+  if (error) throw new Error(message(error));
+  const rec = data as { id: string; path: string; uploaded: boolean };
+  if (!rec.uploaded) {
+    const up = await supabase.storage.from(APP_FILES_BUCKET).upload(rec.path, p.file, { contentType: prepared.mime, upsert: false });
+    if (up.error && !/exists|Duplicate/i.test(up.error.message)) throw new Error('The file was rejected by the server.');
+    const fin = await supabase.rpc('finish_application_file', { p_id: rec.id });
+    if (fin.error) throw new Error(message(fin.error));
+  }
+  return rec.id;
+}

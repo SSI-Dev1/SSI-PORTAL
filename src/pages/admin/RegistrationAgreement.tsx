@@ -9,6 +9,8 @@ import { useToast } from '../../components/feedback';
 import { supabase } from '../../auth/auth';
 import { useStore } from '../../store/store';
 import { serverMessage } from '../../data/hr';
+import { CounterSignaturePreview, agreementFn, type OrgSignaturePreview } from '../../components/OrgCountersignSettings';
+import { Link } from 'react-router-dom';
 
 export type AgreementStatus = 'not_generated' | 'template_missing' | 'annexure_missing' | 'ready' | 'partner_signed' | 'pending_review' | 'changes_requested'
   | 'approved_for_countersign' | 'countersigned' | 'sent' | 'completed' | 'rejected';
@@ -370,40 +372,28 @@ export function AgreementTemplatesModal({ open, onClose }: { open: boolean; onCl
 }
 
 /**
- * Approve → mandatory SSI GLOBAL organisation signature → Submit. The server stamps the authorised
- * signature on the partner-signed MOU, stores the executed PDF, emails it to the agency and approves
- * the registration (the agency then becomes Onboarded and appears in Clients & Partnerships).
+ * Approve and countersign (0080): the active SSI GLOBAL counter-signature configured in Settings is used — nothing is
+ * uploaded here. The server stamps it in SSI GLOBAL's counter-signature area of the partner-signed MOU (both signatures
+ * kept), stores the executed PDF with a snapshot of the signature version, emails it to the agency and approves the
+ * registration (the agency becomes Onboarded and appears in Clients & Partnerships).
  */
 function CountersignDialog({ registrationId, onClose, onDone }: { registrationId: string; onClose: () => void; onDone: (link: string | null) => void }) {
   const toast = useToast();
   const { session } = useStore();
-  const [file, setFile] = useState<File | null>(null);
-  const [url, setUrl] = useState<string | null>(null);
+  const [sig, setSig] = useState<OrgSignaturePreview | null>(null);
   const [ok, setOk] = useState(false);
-  // Authorised signatory: printed on the executed MOU (prefilled with the signed-in person, editable).
-  const [signName, setSignName] = useState(session?.name ?? '');
-  const [signTitle, setSignTitle] = useState(session?.title ?? '');
-  const detailsOk = signName.trim().length >= 2 && signTitle.trim().length >= 2;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
-  const pickFile = (f: File | undefined) => {
-    setErr('');
-    if (!f) return;
-    if (!/^image\/(png|jpeg)$/.test(f.type)) return setErr('Upload the signature as a PNG or JPG image.');
-    if (f.size > 2 * 1024 * 1024) return setErr('The image is too large (max 2 MB).');
-    if (url) URL.revokeObjectURL(url);
-    setFile(f); setUrl(URL.createObjectURL(f));
-  };
+  useEffect(() => {
+    void agreementFn<OrgSignaturePreview>({ action: 'org_signature_preview' }).then((r) => {
+      if (r.ok) setSig(r.data); else { setSig({ configured: false }); setErr(r.error); }
+    });
+  }, []);
+  const settings = `/${session?.role === 'admin' ? 'admin' : 'staff'}/settings?section=countersign`;
   const submit = async () => {
-    if (!file || !ok || !detailsOk || busy || !supabase) return;
+    if (!sig?.configured || !ok || busy) return;
     setBusy(true); setErr('');
-    const u = await fn<{ path: string; uploadToken: string }>({ action: 'ssi_signature_upload_url', registrationId, size: file.size });
-    if (!u.ok) { setBusy(false); return setErr(u.error); }
-    const up = await supabase.storage.from('partner-registration-files').uploadToSignedUrl(u.data.path, u.data.uploadToken, file, { contentType: file.type });
-    if (up.error) { setBusy(false); return setErr('The upload failed. Please try again.'); }
-    const r = await fn<{ approved: boolean; emailStatus: string; detail: string | null; link: string }>({ action: 'approve_and_countersign', registrationId, path: u.data.path,
-      signatoryName: signName.trim(), signatoryDesignation: signTitle.trim() });
+    const r = await fn<{ approved: boolean; emailStatus: string; detail: string | null; link: string }>({ action: 'approve_and_countersign', registrationId, confirmed: true });
     setBusy(false);
     if (!r.ok) return setErr(r.error);
     toast.success('Approved and countersigned', r.data.emailStatus === 'accepted'
@@ -412,23 +402,26 @@ function CountersignDialog({ registrationId, onClose, onDone }: { registrationId
     onDone(r.data.emailStatus === 'accepted' ? null : r.data.link);
   };
   return (
-    <Modal open onClose={onClose} title="Approve and countersign" subtitle="Enter the authorised signatory, upload the SSI GLOBAL organisation signature, then submit." dirty={!!file}
-      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button icon={ShieldCheck} disabled={!file || !ok || !detailsOk || busy} loading={busy} onClick={() => void submit()}>Submit</Button></>}>
-      <div className="mb-4 grid gap-3 sm:grid-cols-2">
-        <Field label="Authorised Signatory Name" required>
-          <Input value={signName} maxLength={120} onChange={(e) => setSignName(e.target.value)} placeholder="Full name" />
-        </Field>
-        <Field label="Authorised Signatory Designation" required>
-          <Input value={signTitle} maxLength={120} onChange={(e) => setSignTitle(e.target.value)} placeholder="e.g. Chief Business Officer" />
-        </Field>
-      </div>
-      <Field label="SSI GLOBAL Organization Authorized Signature" required hint="PNG or JPG, up to 2 MB. It is placed on SSI GLOBAL's signature line with today's date.">
-        <input type="file" accept="image/png,image/jpeg" aria-label="SSI GLOBAL Organization Authorized Signature" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }}
-          className="block w-full text-sm text-ink file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-rust dark:file:bg-brand-500/10" />
-      </Field>
-      {url && <img src={url} alt="Signature preview" className="mt-3 max-h-24 rounded-lg border border-line bg-white p-2" />}
-      <div className="mt-4"><Checkbox checked={ok} onCheckedChange={setOk} label="I have reviewed the company information, documents, the partner's signature and the MOU, and I am authorised to sign for SSI GLOBAL." /></div>
-      <p className="mt-3 text-xs text-ink-mute">Submitting approves the registration, generates the executed MOU PDF (both signatures), saves it to the agent's record and emails it to the agency. Portal access is created separately.</p>
+    <Modal open onClose={onClose} title="Approve and countersign" subtitle="SSI GLOBAL's configured authorised counter-signature is placed in its counter-signature area of the MOU."
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button icon={ShieldCheck} disabled={!sig?.configured || !ok || busy} loading={busy} onClick={() => void submit()}>Submit Approval &amp; Countersign</Button></>}>
+      {sig === null ? <div className="flex items-center gap-2 text-sm text-ink-soft" role="status"><Loader2 className="h-4 w-4 animate-spin" />Loading the counter-signature…</div>
+        : !sig.configured ? (
+          <Alert tone="warning" title="Not configured">
+            SSI GLOBAL Counter-Signature is not configured. Please configure the authorised signatory details in Settings.{' '}
+            {session?.userRole === 'super_admin'
+              ? <Link to={settings} className="font-semibold underline">Open MOU &amp; Counter-Signature Settings</Link>
+              : <span>Ask a Super Admin to configure it (Settings → MOU &amp; Counter-Signature Settings).</span>}
+          </Alert>
+        ) : (
+          <>
+            <h4 className="mb-2 text-sm font-semibold text-heading">SSI GLOBAL Counter-Signature Preview</h4>
+            <CounterSignaturePreview p={sig} />
+            <div className="mt-4"><Checkbox checked={ok} onCheckedChange={setOk}
+              label="I confirm that the submitted partner registration and MOU have been reviewed and approve the application using the configured SSI GLOBAL authorised counter-signature." /></div>
+            <p className="mt-3 text-xs text-ink-mute">Submitting approves the registration, generates the executed MOU PDF (the partner's signature and SSI GLOBAL's counter-signature), saves it to the agency's record and emails it to the agency. Portal access is created separately.</p>
+          </>
+        )}
       {err && <Alert tone="error" className="mt-3">{err}</Alert>}
     </Modal>
   );

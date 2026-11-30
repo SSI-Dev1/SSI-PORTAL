@@ -60,7 +60,7 @@ Deno.serve(async (req) => {
     // ---------------------------------------------------------------- agreements: staff / partner (signed in)
     if (['agreement_file_url', 'annexure_upload_url', 'attach_annexure', 'template_upload_url', 'attach_template', 'countersign_upload_url',
          'attach_countersigned', 'send_agreement', 'my_agreement', 'template_preview', 'template_file_url',
-         'ssi_signature_upload_url', 'approve_and_countersign'].includes(action)) {
+         'approve_and_countersign', 'org_signature_upload_url', 'org_signature_save', 'org_signature_preview'].includes(action)) {
       const auth = req.headers.get('Authorization') ?? '';
       if (!auth.startsWith('Bearer ')) throw new Fail(401, 'Sign in again.');
       const user = createClient(SUPABASE_URL, ANON_KEY, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } });

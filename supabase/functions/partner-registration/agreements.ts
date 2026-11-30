@@ -340,6 +340,60 @@ export async function staffAgreementAction(admin: SupabaseClient, user: Supabase
   const superAdmin = await can('is_super_admin');
   const regId = String(body.registrationId ?? '');
 
+  // ---------------------------------------------------------------- SSI GLOBAL organisation counter-signature (0080)
+  // Configured once by a Super Admin; used automatically by Approve and Countersign. The image stays in private
+  // storage: the settings page and the approval preview receive it inline (base64), never as a link.
+  if (action === 'org_signature_upload_url') {
+    if (!superAdmin) throw new AgreementFail(403, 'Only a Super Admin can change the SSI GLOBAL counter-signature.');
+    const size = Number(body.size ?? 0);
+    if (!(size > 0 && size <= MAX_SIGNATURE)) throw new AgreementFail(400, 'Upload the signature as a PNG or JPG image of up to 2 MB.');
+    const path = `org-signature/upload-${crypto.randomUUID()}`;
+    const { data, error } = await admin.storage.from(BUCKET).createSignedUploadUrl(path);
+    if (error || !data) throw new AgreementFail(500, 'The upload could not be prepared.');
+    return { path, uploadToken: data.token };
+  }
+  if (action === 'org_signature_save') {
+    if (!superAdmin) throw new AgreementFail(403, 'Only a Super Admin can change the SSI GLOBAL counter-signature.');
+    const legalName = str(body.legalName), signatoryName = str(body.signatoryName), signatoryDesignation = str(body.signatoryDesignation);
+    if (legalName.length < 2 || legalName.length > 200) throw new AgreementFail(400, 'Enter SSI GLOBAL\'s legal company name.');
+    if (signatoryName.length < 2 || signatoryName.length > 120) throw new AgreementFail(400, 'Enter the authorised signatory name.');
+    if (signatoryDesignation.length < 2 || signatoryDesignation.length > 120) throw new AgreementFail(400, 'Enter the authorised signatory designation.');
+    const path = String(body.path ?? '');
+    if (!path.startsWith('org-signature/upload-') || path.includes('..')) throw new AgreementFail(400, 'Upload the official signature image first.');
+    const { data: blob, error } = await admin.storage.from(BUCKET).download(path);
+    if (error || !blob) throw new AgreementFail(400, 'The signature did not finish uploading. Please try again.');
+    const img = new Uint8Array(await blob.arrayBuffer());
+    await admin.storage.from(BUCKET).remove([path]);
+    const kind = signatureImageKind(img);
+    if (!kind || img.length > MAX_SIGNATURE) throw new AgreementFail(400, 'Upload the signature as a PNG or JPG image of up to 2 MB.');
+    const { data: last } = await admin.from('org_countersign_signatures').select('version').order('version', { ascending: false }).limit(1).maybeSingle();
+    const version = Number(last?.version ?? 0) + 1;
+    const id = crypto.randomUUID();
+    const stored = `org-signature/v${version}-${id}.${kind}`;
+    const { error: ue } = await admin.storage.from(BUCKET).upload(stored, img, { contentType: kind === 'png' ? 'image/png' : 'image/jpeg', upsert: false });
+    if (ue) throw new AgreementFail(500, 'The signature could not be stored.');
+    const hash = await sha256(img);
+    const activate = body.active !== false;
+    if (activate) await admin.from('org_countersign_signatures').update({ active: false, status_changed_by: me, status_changed_at: new Date().toISOString() }).eq('active', true);
+    const { error: ie } = await admin.from('org_countersign_signatures').insert({ id, version, legal_name: legalName, signatory_name: signatoryName,
+      signatory_designation: signatoryDesignation, storage_path: stored, sha256: hash, image_kind: kind, active: activate, created_by: me });
+    if (ie) throw new AgreementFail(500, 'The signature settings could not be saved.');
+    await admin.from('audit_log').insert({ actor_id: me, actor_role: 'super_admin', action: 'org_countersign_saved', entity: 'org_countersign_signatures', entity_id: id,
+      changes: { version, legal_name: legalName, signatory: signatoryName, designation: signatoryDesignation, sha256: hash, active: activate } });
+    return { ok: true, id, version };
+  }
+  if (action === 'org_signature_preview') {
+    if (!signer && !superAdmin) throw new AgreementFail(403, 'Not allowed.');
+    const q = admin.from('org_countersign_signatures').select('*');
+    const { data: s } = body.id && superAdmin ? await q.eq('id', String(body.id)).maybeSingle() : await q.eq('active', true).maybeSingle();
+    if (!s) return { configured: false };
+    const { data: blob } = await admin.storage.from(BUCKET).download(String(s.storage_path));
+    if (!blob) return { configured: false };
+    return { configured: !!s.active, id: s.id, version: s.version, active: s.active, legalName: s.legal_name, signatoryName: s.signatory_name,
+      signatoryDesignation: s.signatory_designation, date: todayIST(),
+      image: `data:${s.image_kind === 'png' ? 'image/png' : 'image/jpeg'};base64,${encodeBase64(new Uint8Array(await blob.arrayBuffer()))}` };
+  }
+
   if (action === 'agreement_file_url') {
     if (!manager && !signer) throw new AgreementFail(403, 'Not allowed.');
     const { data: f } = await admin.from('registration_agreement_files').select('storage_path, file_name, registration_id').eq('id', String(body.fileId ?? '')).maybeSingle();
@@ -461,31 +515,20 @@ export async function staffAgreementAction(admin: SupabaseClient, user: Supabase
   // executed PDF is stored as the final version, emailed to the agency (attached, plus a private
   // link), and the registration is approved so the agency becomes Onboarded and appears in Clients &
   // Partnerships (0063). Nothing is marked executed unless the countersigned PDF was stored.
-  if (action === 'ssi_signature_upload_url') {
-    if (!signer) throw new AgreementFail(403, 'Only an authorised SSI GLOBAL signatory can countersign agreements.');
-    const size = Number(body.size ?? 0);
-    if (!(size > 0 && size <= MAX_SIGNATURE)) throw new AgreementFail(400, 'Upload the signature as a PNG or JPG image of up to 2 MB.');
-    const path = `${regId}/agreement/ssi-signature-upload-${crypto.randomUUID()}`;
-    const { data, error } = await admin.storage.from(BUCKET).createSignedUploadUrl(path);
-    if (error || !data) throw new AgreementFail(500, 'The upload could not be prepared.');
-    return { path, uploadToken: data.token };
-  }
   if (action === 'approve_and_countersign') {
     if (!signer) throw new AgreementFail(403, 'Only an authorised SSI GLOBAL signatory can countersign agreements.');
     if (!ag || !['pending_review', 'approved_for_countersign'].includes(String(ag.status))) throw new AgreementFail(409, 'There is no partner-signed agreement waiting for approval.');
-    const path = String(body.path ?? '');
-    // The authorised signatory's name and designation are required and printed on the executed MOU.
-    const signatoryName = str(body.signatoryName).replace(/\s+/g, ' ');
-    const signatoryDesignation = str(body.signatoryDesignation).replace(/\s+/g, ' ');
-    if (signatoryName.length < 2 || signatoryName.length > 120) throw new AgreementFail(400, 'Enter the authorised signatory name.');
-    if (signatoryDesignation.length < 2 || signatoryDesignation.length > 120) throw new AgreementFail(400, 'Enter the authorised signatory designation.');
-    if (!path.startsWith(`${regId}/agreement/ssi-signature-upload-`) || path.includes('..')) throw new AgreementFail(400, 'Upload the SSI GLOBAL authorised signature first.');
-    const { data: blob, error } = await admin.storage.from(BUCKET).download(path);
-    if (error || !blob) throw new AgreementFail(400, 'The signature did not finish uploading. Please try again.');
+    // The active SSI GLOBAL organisation counter-signature (0080), configured once by a Super Admin.
+    if (body.confirmed !== true) throw new AgreementFail(400, 'Confirm that the registration and MOU have been reviewed.');
+    const { data: org } = await admin.from('org_countersign_signatures').select('*').eq('active', true).maybeSingle();
+    if (!org) throw new AgreementFail(409, 'SSI GLOBAL Counter-Signature is not configured. Please configure the authorised signatory details in Settings.');
+    const signatoryName = String(org.signatory_name), signatoryDesignation = String(org.signatory_designation);
+    const { data: blob, error } = await admin.storage.from(BUCKET).download(String(org.storage_path));
+    if (error || !blob) throw new AgreementFail(503, 'The configured SSI GLOBAL signature could not be loaded. Check the counter-signature settings.');
     const img = new Uint8Array(await blob.arrayBuffer());
-    await admin.storage.from(BUCKET).remove([path]);
+    if ((await sha256(img)) !== org.sha256) throw new AgreementFail(503, 'The configured SSI GLOBAL signature failed its integrity check. Upload it again in Settings.');
     const kind = signatureImageKind(img);
-    if (!kind || img.length > MAX_SIGNATURE) throw new AgreementFail(400, 'Upload the signature as a PNG or JPG image of up to 2 MB.');
+    if (!kind) throw new AgreementFail(503, 'The configured SSI GLOBAL signature is not a valid image. Upload it again in Settings.');
     const signed = await currentFile(admin, regId, 'partner_signed');
     if (!signed) throw new AgreementFail(409, 'The partner-signed agreement is missing.');
     const { data: tpl } = await admin.from('agreement_templates').select('layout').eq('id', String(signed.template_id ?? '')).maybeSingle();
@@ -508,10 +551,11 @@ export async function staffAgreementAction(admin: SupabaseClient, user: Supabase
     const file = await storeFile(admin, regId, 'countersigned', out.bytes, { name: `SSI-GLOBAL-Partnership-Agreement-${reg.reference}-executed.pdf`, pages: out.pages, by: me });
     await supersede(admin, regId, 'countersigned', String(file.id));
     const { data: upd } = await admin.from('registration_agreements').update({ status: 'countersigned', countersigned_by: me, countersigned_at: new Date().toISOString(), version_flag: null, updated_at: new Date().toISOString(),
-      ssi_signatory_name: signatoryName, ssi_signatory_designation: signatoryDesignation })
+      ssi_signatory_name: signatoryName, ssi_signatory_designation: signatoryDesignation, ssi_legal_name: String(org.legal_name), countersign_signature_id: org.id })
       .eq('registration_id', regId).eq('status', 'approved_for_countersign').select('registration_id');
     if (!upd?.length) throw new AgreementFail(409, 'The agreement changed in the meantime. Reload and try again.');
-    await event(admin, regId, 'agreement_countersigned', { version: file.version, sha256: file.sha256, signature: sig.sha256, online: true, signatory: signatoryName, designation: signatoryDesignation }, me);
+    await event(admin, regId, 'agreement_countersigned', { version: file.version, sha256: file.sha256, signature: sig.sha256, online: true, signatory: signatoryName,
+      designation: signatoryDesignation, legal_name: org.legal_name, signature_version: org.version, signature_id: org.id }, me);
     // 3. Approve the registration (→ Onboarded + Clients & Partnerships, 0063) when it is still under review.
     const { data: rs } = await admin.from('partner_registrations').select('status').eq('id', regId).single();
     let approved = rs?.status === 'approved' || rs?.status === 'activated';

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CalendarClock, CheckCircle2, ChevronDown, ClipboardList, FileDown, History, Hourglass, Lock, PenLine, Plus, Send, Sparkles } from 'lucide-react';
 import { Alert, Badge, Button, Card, CardHeader, DatePicker, EmptyState, Field, PageHeader, Segmented } from '../../components/ui';
-import { WorkTimeline, useWorkTimeline, type TimelineRow } from '../../components/WorkTimeline';
+import { WorkTimeline, timeIST, useWorkTimeline, type TimelineRow } from '../../components/WorkTimeline';
 import { downloadReportPdf } from '../../lib/reportPdf';
 import { buildReportView, type ReportView } from '../../lib/dailyReport';
 import { MetricActivitiesModal, QuickLogModal, reportTone, type ReportDraft } from '../../components/hr';
@@ -152,7 +152,9 @@ export default function MyReport() {
     setParams(p, { replace: true });
   };
   const allLoggable = [...new Set(data.metricSources.filter((x) => x.templateId === templateId).flatMap((x) => x.activityTypes))]
-    .filter((t) => data.activityTypes.find((a) => a.id === t)?.source === 'logged');
+    .filter((t) => data.activityTypes.find((a) => a.id === t)?.source === 'logged')
+    // Application Team (0078): Deposit Confirmed and CAS Received come only from the application's payment / visa status.
+    .filter((t) => templateId !== 'application_team' || !['deposit_confirmed', 'cas_received'].includes(t));
   const history = () => navigate(`/${session?.role === 'admin' ? 'admin' : 'staff'}/work/reports`);
 
   if (!data.myTemplates.length && !existing) {
@@ -172,7 +174,7 @@ export default function MyReport() {
         title="Daily Work Report"
         subtitle={template?.name}
         actions={<>
-          {editable && date === today && <Button variant="secondary" icon={PenLine} onClick={() => setLogFor([...allLoggable, 'manual_work'])}>Add manual activity</Button>}
+          {editable && date === today && <Button variant="secondary" icon={PenLine} onClick={() => setLogFor([...allLoggable, 'manual_work'])}>Log work</Button>}
           <Button variant="secondary" icon={FileDown} disabled={!view || pdfBusy} loading={pdfBusy} onClick={() => void downloadPdf()}>Download PDF</Button>
           <Button variant="secondary" icon={History} onClick={history}>View history</Button>
         </>}
@@ -223,11 +225,13 @@ export default function MyReport() {
       {/* Timeline + pending */}
       <div className="mb-5 grid gap-5 xl:grid-cols-5">
         <div className="xl:col-span-3"><WorkTimeline rows={timelineRows} error={snapshotTimeline ? undefined : liveTimeline.error} onRetry={snapshotTimeline ? undefined : () => void liveTimeline.reload()}
-          title={snapshotTimeline ? 'Time / Action done (as submitted)' : 'Time / Action done'} /></div>
+          title={snapshotTimeline ? 'Time / Action Done (as submitted)' : 'Time / Action Done'} /></div>
         <div className="xl:col-span-2"><PendingCard view={view} loading={editable && hasQueue && livePending.pending === undefined} failed={editable && livePending.failed} hasQueue={hasQueue} agencyQueue={agencyQueue}
           onAdd={canAddTasks ? () => setTaskModal({ origin: 'pending_work' }) : undefined} onOpen={editable ? (id) => setTaskModal({ origin: 'pending_work', taskId: id }) : undefined} /></div>
       </div>
-      {/* End of the report: Tomorrow's Plan (automatic) and Support required — the same as the PDF. */}
+      {/* Additional Works Done: work outside the automated report feeds (never added to any figure). */}
+      <AdditionalWorkCard rows={timelineRows} onAdd={editable && date === today ? () => setLogFor(['manual_work']) : undefined} />
+      {/* End of the report: Mention Tomorrow's Work (automatic) and Support required — the same as the PDF. */}
       {hasQueue && view && (view.pending !== null || !editable) && (
         <div className="mb-5 grid gap-5 lg:grid-cols-2">
           <TomorrowCard view={view} onAdd={canAddTasks ? () => setTaskModal({ origin: 'tomorrows_plan' }) : undefined}
@@ -349,10 +353,32 @@ function AddButton({ onClick, label }: { onClick: () => void; label: string }) {
   return <Button size="sm" variant="secondary" icon={Plus} onClick={onClick}>{label}</Button>;
 }
 
+function AdditionalWorkCard({ rows, onAdd }: { rows: TimelineRow[] | null; onAdd?: () => void }) {
+  const items = (rows ?? []).filter((r) => r.activity_type === 'manual_work' && !r.voided);
+  return (
+    <Card className="mb-5">
+      <CardHeader title="Additional Works Done" subtitle="Ad-hoc work done outside the automated report feeds · not added to any figure"
+        action={onAdd && <AddButton onClick={onAdd} label="Add additional work" />} />
+      <div className="px-5 pb-5">
+        {!rows ? <p className="text-sm text-ink-soft" role="status">Loading…</p> : items.length === 0 ? <p className="text-sm text-ink-soft">No additional work added.</p> : (
+          <ul className="divide-y divide-line">
+            {items.map((r) => (
+              <li key={r.id} className="flex items-start gap-3 py-2 text-sm">
+                <span className="w-[72px] shrink-0 text-xs font-semibold tabular-nums text-ink-mute">{timeIST(r.occurred_at)}</span>
+                <span className="min-w-0 flex-1 break-words text-heading">{r.note || r.label}{r.quantity > 1 ? ` × ${r.quantity}` : ''}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function TomorrowCard({ view, onAdd, onOpen }: { view: ReportView; onAdd?: () => void; onOpen?: (taskId: string) => void }) {
   return (
     <Card>
-      <CardHeader title="Tomorrow's Plan" subtitle="Your follow-ups, meetings and planned tasks for the next working day"
+      <CardHeader title="Mention Tomorrow's Work" subtitle="Planned tasks, follow-ups and triggered reminders for the next working day"
         action={onAdd && <AddButton onClick={onAdd} label="Add task" />} />
       <div className="px-5 pb-5">
         {view.tomorrow.length === 0 ? <p className="text-sm text-ink-soft">Nothing scheduled for the next working day.</p> : <ItemList items={view.tomorrow} onOpen={onOpen} />}
@@ -367,7 +393,7 @@ function PendingCard({ view, loading, failed, hasQueue, agencyQueue, onAdd, onOp
   const items = view?.pending ?? [];
   return (
     <Card>
-      <CardHeader title="Pending work" subtitle={agencyQueue ? 'Carried forward with the original due date until completed' : 'Your open tasks, carried forward until completed or cancelled'}
+      <CardHeader title="Mention Pending Work" subtitle={agencyQueue ? 'Carried forward with the original due date until completed' : 'Your open tasks, carried forward until completed or cancelled'}
         action={onAdd && <AddButton onClick={onAdd} label="Add pending work" />} />
       <div className="px-5 pb-5">
         {failed ? <p className="text-sm text-amber-700 dark:text-amber-300">Pending work could not be loaded.</p>

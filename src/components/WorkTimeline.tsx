@@ -12,7 +12,7 @@ export interface TimelineRow {
   entity_name: string | null; application_id: string | null; from_status: string | null; to_status: string | null; quantity: number; note: string | null; voided: boolean;
 }
 
-const timeIST = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+export const timeIST = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
 
 /** Loads the timeline; `rev` changes (e.g. live activity updates) trigger a quiet reload. */
 export function useWorkTimeline(date: string, employeeId?: string, rev?: unknown) {

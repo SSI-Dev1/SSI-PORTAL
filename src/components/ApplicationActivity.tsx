@@ -3,7 +3,7 @@
 // agents only receive what concerns them. Nothing here can change or remove a history item.
 import { useCallback, useEffect, useState } from 'react';
 import {
-  ArrowRight, ArrowUpRight, FilePlus2, FileText, History, Lock, MessageSquare, PencilLine, RefreshCw, Sheet, Sparkles, UserPlus,
+  ArrowRight, ArrowUpRight, ClipboardList, FilePlus2, FileText, History, Lock, MessageSquare, PencilLine, Plus, RefreshCw, Sheet, Sparkles, UserPlus,
   type LucideIcon,
 } from 'lucide-react';
 import { Alert, Badge, Button, EmptyState, Modal } from './ui';
@@ -12,19 +12,22 @@ import { cn, formatDateTime } from '../lib/utils';
 
 export interface ActivityItem {
   at: string;
-  kind: 'created' | 'sheet' | 'status' | 'assignment' | 'escalation' | 'edit' | 'document' | 'message';
+  kind: 'created' | 'sheet' | 'status' | 'assignment' | 'escalation' | 'edit' | 'document' | 'message' | 'logged';
   title: string;
   from_value: string | null;
   to_value: string | null;
   actor: string | null;
+  /** 0077: designation / role of whoever did it. */
+  actor_role?: string | null;
   note: string | null;
   internal: boolean;
 }
 
 const icons: Record<ActivityItem['kind'], LucideIcon> = {
-  created: FilePlus2, sheet: Sheet, status: RefreshCw, assignment: UserPlus, escalation: ArrowUpRight, edit: PencilLine, document: FileText, message: MessageSquare,
+  logged: ClipboardList, created: FilePlus2, sheet: Sheet, status: RefreshCw, assignment: UserPlus, escalation: ArrowUpRight, edit: PencilLine, document: FileText, message: MessageSquare,
 };
 const tint: Record<ActivityItem['kind'], string> = {
+  logged: 'bg-brand-50 text-rust dark:bg-brand-500/15',
   created: 'bg-brand-50 text-rust dark:bg-brand-500/15',
   sheet: 'bg-canvas text-ink-soft',
   status: 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300',
@@ -39,7 +42,7 @@ const tint: Record<ActivityItem['kind'], string> = {
 export const sortActivity = (rows: ActivityItem[]) =>
   rows.map((r, i) => ({ r, i })).sort((a, b) => Date.parse(b.r.at) - Date.parse(a.r.at) || b.i - a.i).map((x) => x.r);
 
-export function ApplicationActivityModal({ threadId, label, onClose }: { threadId: string | null; label: string; onClose: () => void }) {
+export function ApplicationActivityModal({ threadId, label, onClose, onLog }: { threadId: string | null; label: string; onClose: () => void; onLog?: () => void }) {
   const [rows, setRows] = useState<ActivityItem[] | null>(null);
   const [error, setError] = useState('');
 
@@ -58,8 +61,11 @@ export function ApplicationActivityModal({ threadId, label, onClose }: { threadI
   }, [load]);
 
   return (
-    <Modal open={!!threadId} onClose={onClose} size="lg" title="Log Activity" subtitle={label}
-      headerActions={<Button variant="ghost" size="sm" icon={RefreshCw} onClick={() => { setRows(null); void load(); }} aria-label="Refresh activity">Refresh</Button>}>
+    <Modal open={!!threadId} onClose={onClose} size="lg" title="Activity History" subtitle={label}
+      headerActions={<>
+        {onLog && <Button variant="secondary" size="sm" icon={Plus} onClick={onLog}>Log Activity</Button>}
+        <Button variant="ghost" size="sm" icon={RefreshCw} onClick={() => { setRows(null); void load(); }} aria-label="Refresh activity">Refresh</Button>
+      </>}>
       {error && <Alert tone="error" className="mb-4">{error}</Alert>}
       {rows === null && (
         <div className="space-y-3" aria-busy="true">
@@ -93,7 +99,7 @@ export function ApplicationActivityModal({ threadId, label, onClose }: { threadI
                         {a.to_value && <span className="font-medium text-heading">{a.to_value}</span>}
                       </div>
                     )}
-                    {a.actor && <div className="mt-0.5 text-xs text-ink-soft">by {a.actor}</div>}
+                    {a.actor && <div className="mt-0.5 text-xs text-ink-soft">by {a.actor}{a.actor_role ? ` · ${a.actor_role}` : ''}</div>}
                     {a.note && <div className="mt-1.5 whitespace-pre-wrap break-words rounded-lg bg-canvas px-3 py-2 text-xs text-ink-soft">{a.note}</div>}
                   </div>
                 </li>

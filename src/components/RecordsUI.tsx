@@ -1,9 +1,10 @@
 // Shared pieces of the Students and Applications dashboards (0070).
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ExternalLink, History, ListChecks, MessageSquare, type LucideIcon } from 'lucide-react';
+import { ArrowRight, ClipboardList, ExternalLink, History, ListChecks, MessageSquare, type LucideIcon } from 'lucide-react';
 import { Badge, Button, Card, Field, Modal, SelectMenu, Textarea, type SelectOption } from './ui';
 import { ApplicationActivityModal } from './ApplicationActivity';
+import { LogActivityModal, activityAppOf, canLogActivity } from './StudentActivity';
 import { useChat } from '../store/chat';
 import { useToast } from './feedback';
 import { cn, countryFlag, formatDate } from '../lib/utils';
@@ -201,6 +202,7 @@ export function SheetApplicationModal({ record, opts, base, onClose, onSaved }: 
   const { openChat } = useChat();
   const [task, setTask] = useState(false);
   const [activity, setActivity] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
   if (!record) return null;
   const thread = threadOf(record);
   const label = `${record.student_name} — ${record.university ?? 'University'}${record.programme ? ` · ${record.programme}` : ''}`;
@@ -209,7 +211,8 @@ export function SheetApplicationModal({ record, opts, base, onClose, onSaved }: 
       <Modal open onClose={onClose} size="lg" title={record.student_name} subtitle={`${studentNo(record.student_no)} · imported application`}
         headerActions={<>
           <Button size="sm" variant="secondary" icon={MessageSquare} onClick={() => openChat(thread)}>Messages</Button>
-          <Button size="sm" variant="secondary" icon={History} onClick={() => setActivity(true)}>Log Activity</Button>
+          {canLogActivity(session) && <Button size="sm" variant="secondary" icon={ClipboardList} onClick={() => setLogOpen(true)}>Log Activity</Button>}
+          <Button size="sm" variant="secondary" icon={History} onClick={() => setActivity(true)}>Activity History</Button>
           {canRaiseRecordTasks(session) && <Button size="sm" variant="secondary" icon={ListChecks} onClick={() => setTask(true)}>Assign Task or Escalate</Button>}
         </>}
         footer={<>
@@ -239,7 +242,9 @@ export function SheetApplicationModal({ record, opts, base, onClose, onSaved }: 
         <RecordTaskHistory studentId={record.student_id} />
       </Modal>
       <RecordTaskModal open={task} onClose={() => setTask(false)} preferenceId={record.preference_id} recordLabel={label} onSaved={onSaved} />
-      <ApplicationActivityModal threadId={activity ? thread : null} label={`${studentNo(record.student_no)} · ${label}`} onClose={() => setActivity(false)} />
+      <ApplicationActivityModal threadId={activity ? thread : null} label={`${studentNo(record.student_no)} · ${label}`} onClose={() => setActivity(false)}
+        onLog={canLogActivity(session) ? () => { setActivity(false); setLogOpen(true); } : undefined} />
+      {logOpen && <LogActivityModal studentId={record.student_id} apps={[]} fixed={activityAppOf(record)} title="Log Activity" onClose={() => setLogOpen(false)} />}
     </>
   );
 }

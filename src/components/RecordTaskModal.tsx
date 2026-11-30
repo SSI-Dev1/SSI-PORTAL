@@ -72,6 +72,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
     return () => { alive = false; };
   }, [open, studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, preferenceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const appRecord = !!(applicationId || preferenceId);
   const assignable = (people ?? []).filter((p) => p.kind === 'assign');
   const chain = (people ?? []).filter((p) => p.kind === 'escalate');
   const list = mode === 'task' ? assignable : chain;
@@ -81,7 +82,8 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
 
   const options: SelectOption[] = list.map((p) => ({
     value: p.id,
-    label: `${p.full_name} · ${p.designation ?? p.role}${mode === 'escalation' ? (p.level === 1 ? ' · your reporting manager' : p.level === 99 ? ' · higher authority' : ' · senior manager') : ` · ${p.open_tasks} open task${p.open_tasks === 1 ? '' : 's'}`}`,
+    // Applications (0077): the application desk — PSOs, Senior IRM, Admin — instead of the reporting chain.
+    label: `${p.full_name} · ${p.level === 99 && appRecord ? 'Admin' : p.designation ?? p.role}${mode === 'escalation' ? (appRecord ? '' : p.level === 1 ? ' · your reporting manager' : p.level === 99 ? ' · higher authority' : ' · senior manager') : ` · ${p.open_tasks} open task${p.open_tasks === 1 ? '' : 's'}`}`,
   }));
   const set = <K extends keyof Form>(k: K, v: Form[K]) => { setF((x) => ({ ...x, [k]: v })); setError(''); };
   const switchMode = (m: Mode) => { setMode(m); setF((x) => ({ ...x, to: '' })); setError(''); requestId.current = crypto.randomUUID(); };

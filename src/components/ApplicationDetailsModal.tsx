@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, CheckCircle2, Circle, ExternalLink, History, ListChecks, Save, Trash2 } from 'lucide-react';
+import { Check, CheckCircle2, Circle, ClipboardList, ExternalLink, History, ListChecks, Save, Trash2 } from 'lucide-react';
 import { Badge, Button, Field, Input, Modal, Progress, Select, SelectMenu, type SelectOption } from './ui';
 import { ChatButton } from './ApplicationChat';
 import { ApplicationActivityModal } from './ApplicationActivity';
+import { LogActivityModal, canLogActivity } from './StudentActivity';
 import { useConfirm, useToast } from './feedback';
 import { useLookup, useScoped, useStore } from '../store/store';
 import { APP_STATUSES, type AppStatus, type Application } from '../data/types';
@@ -104,6 +105,7 @@ export function ApplicationDetailsModal({ app, onClose }: { app?: Application; o
   const [taskOpen, setTaskOpen] = useState(false);
   const [taskRev, setTaskRev] = useState(0);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
 
   useEffect(() => {
     if (app) {
@@ -338,7 +340,8 @@ export function ApplicationDetailsModal({ app, onClose }: { app?: Application; o
             <ApplicationDocuments applicationId={app.id} studentName={fullName(student)} appRef={app.ref}
               action={<div className="flex items-center gap-1.5">
                 <ChatButton applicationId={app.id} label />
-                <Button size="sm" variant="secondary" icon={History} onClick={() => setActivityOpen(true)}>Log Activity</Button>
+                {canLogActivity(session) && <Button size="sm" variant="secondary" icon={ClipboardList} onClick={() => setLogOpen(true)}>Log Activity</Button>}
+                <Button size="sm" variant="secondary" icon={History} onClick={() => setActivityOpen(true)}>Activity History</Button>
               </div>} />
 
             {internal && canRaiseRecordTasks(session) && <RecordTaskHistory applicationId={app.id} rev={taskRev} />}
@@ -367,7 +370,10 @@ export function ApplicationDetailsModal({ app, onClose }: { app?: Application; o
         </div>
       </div>
       <ApplicationActivityModal threadId={activityOpen ? app.id : null} onClose={() => setActivityOpen(false)}
-        label={`${app.ref} · ${fullName(student)}${uni ? ` — ${uni.name}` : ''}`} />
+        label={`${app.ref} · ${fullName(student)}${uni ? ` — ${uni.name}` : ''}`}
+        onLog={canLogActivity(session) ? () => { setActivityOpen(false); setLogOpen(true); } : undefined} />
+      {logOpen && <LogActivityModal studentId={app.studentId} apps={[]} title="Log Activity" onClose={() => setLogOpen(false)}
+        fixed={{ key: app.id, applicationId: app.id, preferenceId: null, label: `${app.ref} · ${uni?.name ?? 'University'}` }} />}
       {internal && canRaiseRecordTasks(session) && (
         <RecordTaskModal open={taskOpen} onClose={() => setTaskOpen(false)} applicationId={app.id}
           recordLabel={`${app.ref} · ${fullName(student)}${uni ? ` — ${uni.name}` : ''}`} onSaved={() => setTaskRev((n) => n + 1)} />

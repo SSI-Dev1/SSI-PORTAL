@@ -248,6 +248,33 @@ function AssignmentDialog({ value, onClose }: { value: Partial<Assignment> | nul
   );
 }
 
+/** 0077: an escalation is marked Resolved (completed; counted in Escalation Resolved) or Not Resolved (stays open, with why). */
+function EscalationOutcomeDialog({ value, onClose }: { value: { a: Assignment; outcome: 'resolved' | 'not_resolved' } | null; onClose: () => void }) {
+  const { call } = useHR();
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setNote(''); }, [value]);
+  const resolved = value?.outcome === 'resolved';
+  const invalid = !resolved && note.trim().length < 5;
+  const save = async () => {
+    if (!value || invalid) return;
+    setBusy(true);
+    const r = await call('set_escalation_outcome', { p_id: value.a.id, p_outcome: value.outcome, p_note: note.trim() || null },
+      { refresh: ['assignments'], success: resolved ? 'Escalation resolved' : 'Marked Not Resolved', successDetail: resolved ? undefined : 'It stays open; a reminder follows until it is resolved.' });
+    setBusy(false);
+    if (r.ok) onClose();
+  };
+  return (
+    <Modal open={!!value} onClose={onClose} size="sm" title={resolved ? 'Mark escalation Resolved' : 'Mark escalation Not Resolved'} subtitle={value?.a.title}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy} disabled={invalid || busy} onClick={() => void save()}>{resolved ? 'Resolved' : 'Not Resolved'}</Button></>}>
+      <Field label={resolved ? 'How was it resolved? (optional)' : 'Why is it not resolved yet?'} required={!resolved}
+        hint="Recorded in the application's Log Activity with your name and the time.">
+        <Textarea rows={3} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
+      </Field>
+    </Modal>
+  );
+}
+
 function ProgressDialog({ value, onClose }: { value: Assignment | null; onClose: () => void }) {
   const { call } = useHR();
   const [s, setS] = useState<{ status: AssignmentStatus; progress: number; note: string }>({ status: 'In Progress', progress: 0, note: '' });
@@ -349,6 +376,7 @@ export function MyAssignedTasks() {
   const today = companyDate(now());
   const [tab, setTab] = useState<'open' | 'planned' | 'done'>('open');
   const [progressOf, setProgressOf] = useState<Assignment | null>(null);
+  const [outcomeOf, setOutcomeOf] = useState<{ a: Assignment; outcome: 'resolved' | 'not_resolved' } | null>(null);
   const [historyOf, setHistoryOf] = useState<Assignment | null>(null);
   const [taskModal, setTaskModal] = useState<{ origin: TaskOrigin; taskId?: string } | null>(null);
   const [nextDay, setNextDay] = useState<string | null>(null);
@@ -393,6 +421,8 @@ export function MyAssignedTasks() {
                 {a.notes && <p className="mt-1 text-xs text-ink-soft">Notes: {a.notes}</p>}
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-ink-soft">
                   {a.category === 'escalation' && <Badge tone="amber">Escalation</Badge>}
+                  {a.category === 'escalation' && a.escalationOutcome === 'not_resolved' && isOpen(a) && <Badge tone="red">Not Resolved</Badge>}
+                  {a.category === 'escalation' && a.escalationOutcome === 'resolved' && <Badge tone="green">Resolved</Badge>}
                   <Badge tone={statusTone[a.status]}>{a.category === 'escalation' && a.status === 'Not Started' ? 'Awaiting your response' : a.status === 'Not Started' ? 'Pending' : a.status}</Badge>
                   {(() => { const l = dueLabel(a, today); return l && <Badge tone={l.tone}>{l.text}</Badge>; })()}
                   {a.startDate && a.startDate > today && <span>Planned {fmtDay(a.startDate)} ·</span>}
@@ -403,6 +433,10 @@ export function MyAssignedTasks() {
                 <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-line pt-3">
                   <Button size="sm" variant="ghost" icon={History} onClick={() => setHistoryOf(a)}>History</Button>
                   {ownTask(a) && isOpen(a) && <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setTaskModal({ origin: a.origin ?? 'pending_work', taskId: a.id })}>Edit</Button>}
+                  {isOpen(a) && a.category === 'escalation' && <>
+                    <Button size="sm" variant="secondary" onClick={() => setOutcomeOf({ a, outcome: 'not_resolved' })}>Not Resolved</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setOutcomeOf({ a, outcome: 'resolved' })}>Resolved</Button>
+                  </>}
                   {isOpen(a) && <Button size="sm" onClick={() => setProgressOf(a)}>Update progress</Button>}
                 </div>
               </Card>
@@ -411,6 +445,7 @@ export function MyAssignedTasks() {
         </div>
       )}
       <ProgressDialog value={progressOf} onClose={() => setProgressOf(null)} />
+      <EscalationOutcomeDialog value={outcomeOf} onClose={() => setOutcomeOf(null)} />
       <AssignmentHistory value={historyOf} onClose={() => setHistoryOf(null)} />
       <MyTaskModal open={!!taskModal} onClose={() => setTaskModal(null)} origin={taskModal?.origin ?? 'pending_work'} taskId={taskModal?.taskId} nextDay={nextDay} />
     </>

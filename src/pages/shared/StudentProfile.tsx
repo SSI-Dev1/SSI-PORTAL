@@ -6,6 +6,7 @@ import {
   BookOpen,
   Building2,
   CalendarDays,
+  ClipboardList,
   FilePlus2,
   FileText,
   FileUp,
@@ -34,13 +35,13 @@ import { countryFlag, fileSize, formatDate, fullName, timeAgo } from '../../lib/
 import { studentTone } from './Students';
 import { docTone } from './Documents';
 import { partnerCan } from '../../auth/roles';
-import { StudentActivityCard } from '../../components/StudentActivity';
+import { LogActivityModal, StudentActivityCard, StudentActivityHistoryModal, activityAppsFrom, canLogActivity } from '../../components/StudentActivity';
 import { UniversityPreferencesCard } from '../../components/StudentPreferences';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { PriorityBadge, SheetApplicationModal, TrackingBadge } from '../../components/RecordsUI';
 import { AttachmentCard } from '../../components/AppFilesUI';
 import { useApplicationFiles } from '../../lib/appFiles';
-import { priorityLabel, threadOf, trackingLabel, useApplicationDashboard, useFilterOptions, useTrackingLog, type AppRecord, type TrackingKind } from '../../lib/appRecords';
+import { priorityLabel, studentNo, threadOf, trackingLabel, useApplicationDashboard, useFilterOptions, useTrackingLog, type AppRecord, type TrackingKind } from '../../lib/appRecords';
 
 type Tab = 'overview' | 'applications' | 'documents';
 
@@ -61,6 +62,8 @@ export default function StudentProfile() {
   const { opts } = useFilterOptions();
   const [sheet, setSheet] = useState<AppRecord | null>(null);
   const [activity, setActivity] = useState<AppRecord | null>(null);
+  const [logOpen, setLogOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const staffView = session?.role !== 'client';
   const log = useTrackingLog(id, staffView);
   const [edit, setEdit] = useState(false);
@@ -92,6 +95,7 @@ export default function StudentProfile() {
     );
 
   const apps = scoped.applications.filter((a) => a.studentId === s.id);
+  const activityApps = activityAppsFrom(records, apps);
   const docs = scoped.documents.filter((d) => d.studentId === s.id);
   const partner = lk.partner.get(s.partnerId);
 
@@ -139,6 +143,8 @@ export default function StudentProfile() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            {canLogActivity(session) && <Button variant="secondary" icon={ClipboardList} onClick={() => setLogOpen(true)}>Log Activity</Button>}
+            {staffView && <Button variant="secondary" icon={History} onClick={() => setHistoryOpen(true)}>Activity History</Button>}
             {partnerCan(session, 'students.edit') && (
               <Button variant="secondary" icon={Pencil} onClick={() => setEdit(true)}>
                 Edit
@@ -248,7 +254,7 @@ export default function StudentProfile() {
             )}
           </div>
           {session?.role !== 'client' && <UniversityPreferencesCard studentId={s.id} conflict={s.priorityConflict} />}
-          {session?.role !== 'client' && <StudentActivityCard studentId={s.id} apps={apps} />}
+          {session?.role !== 'client' && <StudentActivityCard studentId={s.id} apps={activityApps} />}
           {staffView && (
             <Card className="lg:col-span-3">
               <CardHeader title="Application tracking history" subtitle="Priority, offer, current status, fee payment and visa changes, newest first" />
@@ -353,6 +359,9 @@ export default function StudentProfile() {
       <ApplicationForm open={newApp} onClose={() => setNewApp(false)} studentId={s.id} onSaved={(aid) => { setTab('applications'); setOpenApp(aid); }} />
       <DocumentUpload open={upload} onClose={() => { setUpload(false); }} studentId={s.id} />
       <ApplicationDetailsModal app={scoped.applications.find((a) => a.id === openApp)} onClose={() => setOpenApp(undefined)} />
+      {logOpen && <LogActivityModal studentId={s.id} apps={activityApps} title="Log Activity" onClose={() => setLogOpen(false)} />}
+      <StudentActivityHistoryModal open={historyOpen} studentId={s.id} label={`${records[0]?.student_no ? `${studentNo(records[0].student_no)} · ` : ""}${fullName(s)}`} onClose={() => setHistoryOpen(false)}
+        onLog={canLogActivity(session) ? () => { setHistoryOpen(false); setLogOpen(true); } : undefined} />
       <ApplicationActivityModal threadId={activity ? threadOf(activity) : null} onClose={() => setActivity(null)}
         label={activity ? `${activity.application_ref ?? 'Imported application'} · ${activity.university ?? 'University'}${activity.programme ? ` · ${activity.programme}` : ''}` : ''} />
       <SheetApplicationModal record={sheet} opts={opts} base={scoped.base} onClose={() => setSheet(null)} onSaved={() => void recs.reload()} />

@@ -364,6 +364,10 @@ export interface Assignment {
   studentId?: string | null;
   applicationId?: string | null;
   escalationReason?: string | null;
+  /** 0077: Resolved / Not Resolved (an escalation that is completed is Resolved). */
+  escalationOutcome?: 'resolved' | 'not_resolved' | null;
+  escalationOutcomeNote?: string | null;
+  escalationOutcomeAt?: string | null;
   /** 0067: raised from an Agency, a LinkedIn prospect or a client. */
   agencyId?: string | null;
   linkedinId?: string | null;

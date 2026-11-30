@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowUpRight, CheckCircle2, Clock, Download, Eye, FilePlus2, FileStack, FileText, Filter, FolderOpen, History, MessageSquare, MoreHorizontal, PauseCircle,
+  ArrowUpRight, CheckCircle2, ClipboardList, Clock, Download, Eye, FilePlus2, FileStack, FileText, Filter, FolderOpen, History, MessageSquare, MoreHorizontal, PauseCircle,
   RotateCcw, Trash2, UserPlus, XCircle,
 } from 'lucide-react';
 import { Alert, Avatar, Button, Card, DateRangePicker, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Segmented, Table } from '../../components/ui';
@@ -10,6 +10,7 @@ import { ApplicationForm } from '../../components/forms/ApplicationForm';
 import { ApplicationDetailsModal } from '../../components/ApplicationDetailsModal';
 import { ChatButton } from '../../components/ApplicationChat';
 import { ApplicationActivityModal } from '../../components/ApplicationActivity';
+import { LogActivityModal, activityAppOf, canLogActivity } from '../../components/StudentActivity';
 import { useChat } from '../../store/chat';
 import { useLookup, useScoped, useStore } from '../../store/store';
 import { APP_STATUSES } from '../../data/types';
@@ -48,6 +49,7 @@ export default function Applications() {
   const [sheet, setSheet] = useState<AppRecord | null>(null);
   const [taskFor, setTaskFor] = useState<{ r: AppRecord; mode: 'task' | 'escalation' } | null>(null);
   const [activityFor, setActivityFor] = useState<AppRecord | null>(null);
+  const [logFor, setLogFor] = useState<AppRecord | null>(null);
   const [dragId, setDragId] = useState<string>();
   const [exporting, setExporting] = useState(false);
   const { openChat } = useChat();
@@ -203,7 +205,8 @@ export default function Applications() {
                             items={[
                               { label: 'View Application', icon: Eye, onClick: () => open(r) },
                               { label: 'Messages', icon: MessageSquare, onClick: () => openChat(threadOf(r)) },
-                              { label: 'Log Activity', icon: History, onClick: () => setActivityFor(r) },
+                              ...(canLogActivity(session) ? [{ label: 'Log Activity', icon: ClipboardList, onClick: () => setLogFor(r) }] : []),
+                              { label: 'Activity History', icon: History, onClick: () => setActivityFor(r) },
                               ...(canRaiseRecordTasks(session) ? [
                                 { label: 'Assign to junior', icon: UserPlus, onClick: () => setTaskFor({ r, mode: 'task' }) },
                                 { label: 'Escalate to senior', icon: ArrowUpRight, onClick: () => setTaskFor({ r, mode: 'escalation' }) },
@@ -284,7 +287,8 @@ export default function Applications() {
         onDeleted={() => { setDeletingSheet(null); void dash.reload(); }} />}
       <SheetApplicationModal record={sheet} opts={opts} base={scoped.base} onClose={() => setSheet(null)} onSaved={() => void dash.reload()} />
       <ApplicationActivityModal threadId={activityFor ? threadOf(activityFor) : null} onClose={() => setActivityFor(null)}
-        label={activityFor ? recordLabel(activityFor) : ''} />
+        label={activityFor ? recordLabel(activityFor) : ''} onLog={canLogActivity(session) && activityFor ? () => { setLogFor(activityFor); setActivityFor(null); } : undefined} />
+      {logFor && <LogActivityModal studentId={logFor.student_id} apps={[]} fixed={activityAppOf(logFor)} title="Log Activity" onClose={() => setLogFor(null)} />}
       <RecordTaskModal open={!!taskFor} onClose={() => setTaskFor(null)} initialMode={taskFor?.mode}
         studentId={taskFor?.r.application_id || taskFor?.r.preference_id ? undefined : taskFor?.r.student_id} applicationId={taskFor?.r.application_id ?? undefined}
         preferenceId={taskFor?.r.application_id ? undefined : taskFor?.r.preference_id ?? undefined}

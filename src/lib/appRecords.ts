@@ -122,7 +122,9 @@ export const TRACKING_LABELS: Record<TrackingKind, Record<string, string>> = {
     dropped_with_offer: 'Dropped With Offer', dropped_without_offer: 'Dropped Without Offer', rejected: 'Offer Rejected / Ineligible',
   },
   fee: { not_paid: 'Not Paid', initial_paid: 'Initial Fee Paid', full_paid: 'Full Fee Paid' },
-  visa: { processing: 'Visa Processing', submitted: 'Visa Submitted', received: 'Visa Received', rejected: 'Visa Rejection', resubmission: 'Visa Resubmission' },
+  // 0077: CAS stages first (Applications Portal specification), then the existing visa outcomes (unchanged).
+  visa: { cas_waiting: 'CAS Waiting', acceptance_waiting: 'Acceptance Waiting', cas_processing: 'CAS Processing', cas_received: 'CAS Received',
+          processing: 'Visa Processing', submitted: 'Visa Submitted', received: 'Visa Received', rejected: 'Visa Rejection', resubmission: 'Visa Resubmission' },
   stage: { submitted: 'Submitted', pending: 'Pending', on_hold: 'On Hold', dropped: 'Dropped' },
 };
 export const TRACKING_TONE: Record<TrackingKind, Record<string, Tone>> = {
@@ -132,7 +134,7 @@ export const TRACKING_TONE: Record<TrackingKind, Record<string, Tone>> = {
     on_hold_without_offer: 'navy', dropped_with_offer: 'red', dropped_without_offer: 'red', rejected: 'red',
   },
   fee: { not_paid: 'slate', initial_paid: 'amber', full_paid: 'green' },
-  visa: { processing: 'blue', submitted: 'navy', received: 'green', rejected: 'red', resubmission: 'amber' },
+  visa: { cas_waiting: 'slate', acceptance_waiting: 'slate', cas_processing: 'blue', cas_received: 'teal', processing: 'blue', submitted: 'navy', received: 'green', rejected: 'red', resubmission: 'amber' },
   stage: { submitted: 'green', pending: 'amber', on_hold: 'navy', dropped: 'red' },
 };
 export const trackingLabel = (k: TrackingKind, code: string | null | undefined) => (code ? TRACKING_LABELS[k][code] ?? code : null);

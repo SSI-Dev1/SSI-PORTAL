@@ -21,7 +21,19 @@ interface OpenState {
 type LoadState = { state: 'loading' } | { state: 'invalid' | 'revoked' | 'expired' | 'closed' | 'error' } | { state: 'submitted'; companyName: string | null; reference: string | null } | OpenState;
 
 const ICONS = { company: Building2, contact: UserRound, business: FileText, documents: FileCheck2, login: Lock, declaration: PenLine, agreement: FileSignature };
-const STEPS = [...FORM_SECTIONS.map((s) => ({ id: s.id, title: s.title })), { id: 'review', title: 'Review details' }, { id: 'agreement', title: 'Review Document' }];
+// Order (final specification): Sections 1–5 → the complete MOU → Declaration (with the signature) → Review details → Submit.
+type Slot = { kind: 'section'; s: number } | { kind: 'mou' } | { kind: 'review' };
+const DECL = FORM_SECTIONS.findIndex((x) => x.id === 'declaration');
+const SLOTS: Slot[] = [
+  ...FORM_SECTIONS.map((_, s) => ({ kind: 'section' as const, s })).slice(0, DECL >= 0 ? DECL : FORM_SECTIONS.length),
+  { kind: 'mou' },
+  ...(DECL >= 0 ? FORM_SECTIONS.map((_, s) => ({ kind: 'section' as const, s })).slice(DECL) : []),
+  { kind: 'review' },
+];
+const STEPS = SLOTS.map((sl) => (sl.kind === 'section' ? { id: FORM_SECTIONS[sl.s].id, title: FORM_SECTIONS[sl.s].title }
+  : sl.kind === 'mou' ? { id: 'agreement', title: 'Memorandum of Understanding' } : { id: 'review', title: 'Review details' }));
+const MOU_STEP = SLOTS.findIndex((x) => x.kind === 'mou');
+const slotOfSection = (s: number) => SLOTS.findIndex((x) => x.kind === 'section' && x.s === s);
 
 // Development only (#/partner-registration/demo): a fake server for layout checks. Never in production builds.
 const isDemo = () => import.meta.env.DEV && window.location.hash.includes('/partner-registration/demo');
@@ -53,7 +65,7 @@ export default function PartnerRegistration() {
   const [answers, setAnswers] = useState<Answers>({});
   const [files, setFiles] = useState<Record<string, FileInfo>>({});
   // Development demo only: #/partner-registration/demo?step=agreement opens the last step for layout checks.
-  const [step, setStep] = useState(() => (isDemo() && window.location.hash.includes('step=agreement') ? FORM_SECTIONS.length + 1 : 0));
+  const [step, setStep] = useState(() => (isDemo() && window.location.hash.includes('step=agreement') ? MOU_STEP : 0));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [dirty, setDirty] = useState(false);
@@ -127,12 +139,16 @@ export default function PartnerRegistration() {
     return out;
   };
   const go = async (to: number) => {
-    if (to > step && step < FORM_SECTIONS.length) {
-      const p = problemsFor(step);
-      setTouched((t) => ({ ...t, ...Object.fromEntries(stepFields(step).map((f) => [f.key, true])) }));
+    const here = SLOTS[step];
+    if (to > step && here?.kind === 'section') {
+      const p = problemsFor(here.s);
+      setTouched((t) => ({ ...t, ...Object.fromEntries(stepFields(here.s).map((f) => [f.key, true])) }));
       setErrors(p);
       if (Object.keys(p).length) return;
+      // The Declaration is complete only with the signature on the MOU.
+      if (here.s === DECL && !agreementOk) { setSubmitError('Upload your authorised signature and sign the MOU to continue.'); return; }
     }
+    setSubmitError(null);
     void save();
     setStep(to);
     top.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -144,7 +160,7 @@ export default function PartnerRegistration() {
     if (Object.keys(all).length) {
       setErrors(all);
       const first = FORM_SECTIONS.findIndex((s) => s.fields.some((f) => all[f.key]));
-      setStep(first >= 0 ? first : 0);
+      setStep(first >= 0 ? slotOfSection(first) : 0);
       setSubmitError('Some answers need attention.');
       return;
     }
@@ -157,7 +173,7 @@ export default function PartnerRegistration() {
     if (r.problems) {
       setErrors(r.problems);
       const first = FORM_SECTIONS.findIndex((s) => s.fields.some((f) => r.problems![f.key]));
-      if (first >= 0) setStep(first);
+      if (first >= 0) setStep(slotOfSection(first));
     }
     setSubmitError(r.error);
   };
@@ -203,9 +219,13 @@ export default function PartnerRegistration() {
     );
   }
 
-  const section = FORM_SECTIONS[step];
-  const isReview = step === FORM_SECTIONS.length;
-  const isAgreement = step === FORM_SECTIONS.length + 1;
+  const slot = SLOTS[step] ?? SLOTS[0];
+  const section = slot.kind === 'section' ? FORM_SECTIONS[slot.s] : FORM_SECTIONS[0];
+  const isReview = slot.kind === 'review';
+  const isAgreement = slot.kind === 'mou';
+  const isDeclaration = slot.kind === 'section' && slot.s === DECL;
+  const signer = { name: String(answers.acceptance_full_name ?? ''), designation: String(answers.acceptance_designation ?? '') };
+  const reportAgreement = (ok: boolean, signed: boolean) => { setAgreementOk(ok); setAgreementSigned(signed); };
   const pct = Math.round(((step + 1) / STEPS.length) * 100);
   const savedText = saved === 'saving' ? 'Saving…' : saved === 'saved' ? 'Draft saved' : saved === 'error' ? 'Not saved — check your connection' : '';
   return shell(
@@ -262,14 +282,13 @@ export default function PartnerRegistration() {
           )}
           <div className="rounded-2xl border border-line bg-surface p-5 shadow-card sm:p-7">
             {isAgreement ? (
-              <AgreementStep token={token} signer={{ name: String(answers.acceptance_full_name ?? ''), designation: String(answers.acceptance_designation ?? '') }}
-                onState={(ok, signed) => { setAgreementOk(ok); setAgreementSigned(signed); }} />
+              <AgreementStep mode="view" token={token} signer={signer} onState={reportAgreement} />
             ) : !isReview ? (
               <>
                 <div className="mb-5 flex items-start gap-3">
                   {(() => { const I = ICONS[section.id as keyof typeof ICONS] ?? FileText; return <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-rust dark:bg-brand-500/10"><I className="h-5 w-5" /></span>; })()}
                   <div>
-                    <h2 className="font-display text-lg font-semibold text-heading">Section {step + 1} – {section.title}</h2>
+                    <h2 className="font-display text-lg font-semibold text-heading">Section {(slot.kind === 'section' ? slot.s : 0) + 1} – {section.title}</h2>
                     {section.description && <p className="mt-0.5 text-sm text-ink-soft">{section.description}</p>}
                   </div>
                 </div>
@@ -281,19 +300,23 @@ export default function PartnerRegistration() {
                       emailVerification={open.emailVerification} verified={verified} onVerified={(e) => { setVerified(e); setErrors((x) => ({ ...x, registered_email: '' })); }} />
                   ))}
                 </div>
+                {isDeclaration && (
+                  <div className="mt-6">
+                    <AgreementStep mode="sign" token={token} signer={signer} onState={reportAgreement} beforeSign={save} />
+                  </div>
+                )}
                 {/* invisible to people; bots that fill every field are refused */}
                 <input type="text" name="website_url" tabIndex={-1} autoComplete="off" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="absolute -left-[9999px] h-0 w-0 opacity-0" aria-hidden />
               </>
             ) : (
-              <Review answers={answers} files={files} verified={verified} onEdit={(i) => void go(i)} />
+              <Review answers={answers} files={files} verified={verified} onEdit={(i) => void go(slotOfSection(i))} />
             )}
             {submitError && <Alert tone="error" className="mt-5">{submitError}</Alert>}
             <div className="mt-6 flex flex-col-reverse gap-2 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
               <Button variant="secondary" icon={ArrowLeft} disabled={step === 0} onClick={() => void go(step - 1)}>Previous</Button>
-              {!isReview && !isAgreement ? (
-                <Button icon={ArrowRight} onClick={() => void go(step + 1)}>{step === FORM_SECTIONS.length - 1 ? 'Review Details' : 'Next'}</Button>
-              ) : isReview ? (
-                <Button icon={ArrowRight} onClick={() => void (async () => { await save(); void go(step + 1); })()}>Next: Review Document</Button>
+              {!isReview ? (
+                <Button icon={ArrowRight} onClick={() => void (async () => { if (isDeclaration || isAgreement) await save(); void go(step + 1); })()}>
+                  {isAgreement ? 'Continue to Declaration' : isDeclaration ? 'Review Details' : 'Next'}</Button>
               ) : (
                 <Button icon={ShieldCheck} disabled={submitting || !agreementOk} onClick={() => void submit()}>{submitting ? 'Submitting…' : 'Submit Partnership Registration'}</Button>
               )}
@@ -467,7 +490,11 @@ const REASON_LABEL: Record<string, string> = {
   representative: 'Incorrect authorised representative', wrong_version: 'Wrong document version', other: 'Other',
 };
 
-function AgreementStep({ token, signer, onState }: { token: string; signer: { name: string; designation: string }; onState: (canSubmit: boolean, signed: boolean) => void }) {
+function AgreementStep({ token, signer, onState, mode, beforeSign }: {
+  token: string; signer: { name: string; designation: string }; onState: (canSubmit: boolean, signed: boolean) => void;
+  /** view: the complete MOU (before the Declaration); sign: the signature panel under the Declaration. */
+  mode: 'view' | 'sign'; beforeSign?: () => Promise<unknown> | void;
+}) {
   const [info, setInfo] = useState<AgreementInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<'upload' | 'remove' | null>(null);
@@ -500,7 +527,8 @@ function AgreementStep({ token, signer, onState }: { token: string; signer: { na
   };
   const signOnline = async () => {
     if (!sig || !mine || !supabase) return;
-    setErr(null); setWarn(null); setBusy('upload'); setProgress(15);
+    setErr(null); setWarn(null); setBusy('upload'); setProgress(10);
+    await beforeSign?.(); // the server must have the Declaration's name and designation before it signs
     const u = await call<{ path: string; uploadToken: string }>({ action: 'signature_upload_url', token, size: sig.size });
     if (!u.ok) { setBusy(null); return setErr(u.error); }
     setProgress(45);
@@ -525,8 +553,10 @@ function AgreementStep({ token, signer, onState }: { token: string; signer: { na
     <div className="mb-5 flex items-start gap-3">
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-rust dark:bg-brand-500/10"><FileSignature className="h-5 w-5" /></span>
       <div>
-        <h2 className="font-display text-lg font-semibold text-heading">Review Document</h2>
-        <p className="mt-0.5 text-sm text-ink-soft">MOU and Declaration: review the complete Memorandum of Understanding — it is filled in from the details you entered in Sections 1–5 and updates when you change them — then sign it with your authorised representative's signature to submit.</p>
+        <h2 className="font-display text-lg font-semibold text-heading">{mode === 'view' ? 'Memorandum of Understanding' : 'Authorised signature'}</h2>
+        <p className="mt-0.5 text-sm text-ink-soft">{mode === 'view'
+          ? 'Read the complete Memorandum of Understanding. It is filled in from the details you entered in Sections 1–5 and updates when you change them. The representative\'s name and designation are added from the Declaration, which comes next.'
+          : 'Upload the authorised representative\'s signature to sign the MOU shown in the previous step. The Legal Name and Designation above are printed on it.'}</p>
       </div>
     </div>
   );
@@ -552,7 +582,10 @@ function AgreementStep({ token, signer, onState }: { token: string; signer: { na
           {(info.review.reasons ?? []).map((r) => REASON_LABEL[r] ?? r).join(' · ')}{info.review.note ? ` — ${info.review.note}` : ''}
         </Alert>
       )}
-      <div className="rounded-xl border border-line">
+      {mode === 'sign' && (
+        <p className="mb-3 text-sm"><a href={a.previewUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 font-semibold text-rust hover:underline"><ExternalLink className="h-3.5 w-3.5" />Open the complete MOU</a></p>
+      )}
+      {mode === 'view' && <div className="rounded-xl border border-line">
         <div className="flex flex-wrap items-center gap-3 border-b border-line p-4">
           <div className="min-w-0 flex-1">
             <div className="font-semibold text-heading">Partnership Agreement</div>
@@ -565,12 +598,13 @@ function AgreementStep({ token, signer, onState }: { token: string; signer: { na
           <a href={a.downloadUrl} className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-brand to-rust px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:opacity-95"><Download className="h-4 w-4" />Download Agreement</a>
           <a href={a.previewUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold text-heading hover:bg-canvas"><ExternalLink className="h-4 w-4" />Open full agreement</a>
         </div>
-      </div>
-      <div className="mt-5 rounded-xl border border-line p-4">
+      </div>}
+      {mode === 'view' && <p className="mt-4 text-sm text-ink-soft">Continue to the Declaration to enter the representative's details and sign this MOU.</p>}
+      {mode === 'sign' && <div className="rounded-xl border border-line p-4">
         <div className="mb-1 text-sm font-semibold text-heading">Declaration and signature</div>
         <dl className="mb-3 grid gap-2 text-sm sm:grid-cols-2">
-          <div><dt className="text-xs text-ink-mute">Legal Name</dt><dd className="font-medium text-heading">{signer.name || <span className="text-red-600">Missing — add it in the Declaration</span>}</dd></div>
-          <div><dt className="text-xs text-ink-mute">Designation</dt><dd className="font-medium text-heading">{signer.designation || <span className="text-red-600">Missing — add it in the Declaration</span>}</dd></div>
+          <div><dt className="text-xs text-ink-mute">Legal Name</dt><dd className="font-medium text-heading">{signer.name || <span className="text-red-600">Enter it above</span>}</dd></div>
+          <div><dt className="text-xs text-ink-mute">Designation</dt><dd className="font-medium text-heading">{signer.designation || <span className="text-red-600">Enter it above</span>}</dd></div>
         </dl>
         {info.signed ? (
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-400 bg-emerald-50/50 px-4 py-3 text-sm dark:bg-emerald-500/10">
@@ -597,8 +631,8 @@ function AgreementStep({ token, signer, onState }: { token: string; signer: { na
         )}
         {warn && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{warn}</p>}
         {err && <p className="mt-2 text-xs text-red-600">{err}</p>}
-        {!info.signed && <p className="mt-2 text-xs text-ink-mute">The Legal Name, Designation and signature are required before you can submit.</p>}
-      </div>
+        {!info.signed && <p className="mt-2 text-xs text-ink-mute">The Legal Name, Designation and signature are required before you can continue.</p>}
+      </div>}
     </>
   );
 }

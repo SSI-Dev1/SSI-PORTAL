@@ -98,3 +98,21 @@ Deno.test('online signing: signature images are stamped on the partner and SSI l
   try { await stampSignature(base, 'ssi_domestic_v1', 'partner', new Uint8Array([1, 2, 3]), '2026-11-29'); } catch { threw = true; }
   assert(threw, 'anything that is not PNG / JPG is refused');
 });
+
+Deno.test('the MOU can be shown before the Declaration: blank representative lines, not "missing" (final spec)', () => {
+  const r = particularsFrom({ legal_name: 'Legal Co', state: 'Kerala', country: 'India', office_address: 'Main Road' }, 'Brand Co');
+  assert(r.missing.length === 0, JSON.stringify(r.missing));
+  assert(/^_+$/.test(r.values.representativeName) && /^_+$/.test(r.values.representativeDesignation), 'blank lines until the Declaration is filled');
+});
+
+Deno.test('countersigning prints the authorised signatory name and designation (final spec)', async () => {
+  const { stampSignature } = await import('./agreementPdf.ts');
+  const { PDFDocument } = await import('npm:pdf-lib@1.17.1');
+  const blank = await PDFDocument.create();
+  for (let i = 0; i < 13; i++) blank.addPage([592, 768]);
+  const base = await blank.save();
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), (c) => c.charCodeAt(0));
+  const plain = await stampSignature(base, 'ssi_domestic_v1', 'ssi', png, '2026-11-30');
+  const named = await stampSignature(base, 'ssi_domestic_v1', 'ssi', png, '2026-11-30', { name: 'Sam Signer', designation: 'Senior IRM' });
+  assert(named.pages === 13 && named.bytes.length > plain.bytes.length, 'name and designation lines added');
+});

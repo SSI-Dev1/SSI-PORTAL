@@ -308,6 +308,8 @@ const partnershipNav: NavSection[] = [
     { to: 'providers', label: 'Education Providers', icon: Landmark },
     { to: 'agencies/proposals', label: 'Proposals', icon: Send },
     { to: 'agencies/registrations', label: 'Partner Registrations', icon: ClipboardCheck },
+    // Read-only Students (0072); shown only with the permission.
+    { to: 'students', label: 'Students', icon: Users },
   ] },
   { id: 'p-work', title: 'My Workspace', items: [
     { to: 'work/report', label: 'My Daily Work Report', icon: ClipboardList },
@@ -378,6 +380,7 @@ function singleWorkspaceNav(session: Session): NavSection[] {
     items: sec.items
       // Employees use My Profile in self-service; the portal Profile / Settings page would be a duplicate.
       .filter((n) => !(emp && (n.to === 'profile' || n.to === 'settings')))
+      .filter((n) => n.to !== 'students' || canOpen(session, 'students'))
       .map((n) => (relabel[n.to] ? { ...n, label: relabel[n.to] } : n))
       .filter((n) => {
         if (seenTo.has(n.to) || seenLabel.has(n.label)) return false;

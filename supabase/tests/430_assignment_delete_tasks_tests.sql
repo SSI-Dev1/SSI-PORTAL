@@ -74,8 +74,9 @@ select pg_temp.check(public.can_assign_application('psa1'), 'PSO 1 may assign an
 select pg_temp.check((select string_agg(full_name, ',' order by full_name) from public.application_assignees('psa1')) = 'Arun Applications,Bina Applications',
   'both eligible Application Team members listed; no Application access / deactivated / other staff excluded');
 select pg_temp.check((select open_applications from public.application_assignees('psa1') where id = :app::uuid) = 10, 'current workload shown');
-select pg_temp.check(not public.can_assign_application('psa9') and (select count(*) from public.application_assignees('psa9')) = 0,
-  'another officer''s client: not assignable, no choices');
+-- 0072 (final specification): every department that manages applications may assign them.
+select pg_temp.check(public.can_assign_application('psa9') and (select count(*) from public.application_assignees('psa9')) = 2,
+  'another officer''s client: assignable too since 0072, same Application Team choices');
 rollback;
 
 \echo '== TEST 3 / 5: assign and reassign; history kept; employee notified'
@@ -96,7 +97,7 @@ rollback;
 
 \echo '== TEST 6: unauthorised assignments are refused by the backend'
 begin; select pg_temp.act_as(:ps1);
-select pg_temp.denied($$select public.assign_application('psa9', '00000000-0000-0000-0000-0000000000f4'::uuid)$$, 'PSO 1 cannot assign PSO 2''s client application', '%own clients%');
+-- 0072: PSO 1 may now assign PSO 2's client applications too (every Applications department assigns).
 select pg_temp.denied($$select public.assign_application('psa1', 'd0000000-0000-4000-8000-0000000004a2'::uuid)$$, 'not Application Team-eligible (no Applications access)', '%Application Team%');
 select pg_temp.denied($$select public.assign_application('psa1', 'd0000000-0000-4000-8000-0000000004a3'::uuid)$$, 'deactivated employee', '%Application Team%');
 select pg_temp.denied($$select public.assign_application('psa1', '00000000-0000-0000-0000-0000000000f2'::uuid)$$, 'other staff (not Application Team)', '%Application Team%');
@@ -104,7 +105,8 @@ select pg_temp.denied($$select public.assign_application('psa1', null)$$, 'PSO c
 select pg_temp.denied($$update public.applications set assigned_to = 'd0000000-0000-4000-8000-0000000004a1' where id = 'psa1'$$, 'direct table update is refused', '%Assigned staff%');
 rollback;
 begin; select pg_temp.act_as(:app);
-select pg_temp.denied($$select public.assign_application('psa1', 'd0000000-0000-4000-8000-0000000004a1'::uuid)$$, 'Application Team cannot reassign', '%own clients%');
+-- 0072: the Application Team can now reassign within the team (to an eligible member).
+select pg_temp.check((public.assign_application('psa1', 'd0000000-0000-4000-8000-0000000004a1'::uuid) ->> 'id') = 'psa1', 'Application Team can reassign to a team member');
 rollback;
 begin; select pg_temp.act_as(:partner);
 select pg_temp.denied($$select public.assign_application('psa1', 'd0000000-0000-4000-8000-0000000004a1'::uuid)$$, 'partner logins cannot assign', '%');

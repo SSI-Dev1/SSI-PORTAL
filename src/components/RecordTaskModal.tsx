@@ -11,7 +11,7 @@ import { supabase } from '../auth/auth';
 import { companyDate, fmtDay } from '../data/hr';
 import { cn } from '../lib/utils';
 import { OptionalDocumentsPicker } from './AppFilesUI';
-import { uploadApplicationFile, type PendingFile } from '../lib/appFiles';
+import { uploadApplicationFile, uploadThreadFile, type PendingFile } from '../lib/appFiles';
 
 type Mode = 'task' | 'escalation';
 type Priority = 'High' | 'Medium' | 'Normal';
@@ -26,6 +26,8 @@ export interface TaskRecordRef {
   studentId?: string | null; applicationId?: string | null; agencyId?: string | null; linkedinId?: string | null; clientId?: string | null;
   /** 0073: Education Provider, University Partnership, Lead, Profile Assessment. */
   universityId?: string | null; partnershipId?: string | null; leadId?: string | null; assessmentId?: string | null;
+  /** 0076: an imported (spreadsheet) application. */
+  preferenceId?: string | null;
 }
 const refArgs = (r: TaskRecordRef) => ({
   p_student: r.applicationId ? null : r.studentId ?? null, p_app: r.applicationId ?? null,
@@ -33,9 +35,10 @@ const refArgs = (r: TaskRecordRef) => ({
   // Only sent when set, so the call also works against a database without 0073.
   ...(r.universityId ? { p_university: r.universityId } : {}), ...(r.partnershipId ? { p_partnership: r.partnershipId } : {}),
   ...(r.leadId ? { p_lead: r.leadId } : {}), ...(r.assessmentId ? { p_assessment: r.assessmentId } : {}),
+  ...(r.preferenceId ? { p_preference: r.preferenceId } : {}),
 });
 
-export function RecordTaskModal({ open, onClose, studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, recordLabel, onSaved, initialMode = 'task' }: TaskRecordRef & {
+export function RecordTaskModal({ open, onClose, studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, preferenceId, recordLabel, onSaved, initialMode = 'task' }: TaskRecordRef & {
   open: boolean; onClose: () => void;
   /** Which action is selected when the form opens (both stay available). */
   initialMode?: Mode;
@@ -61,13 +64,13 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
     if (!supabase) { setPeople([]); return; }
     let alive = true;
     setPeople(null);
-    const args = refArgs({ studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId });
+    const args = refArgs({ studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, preferenceId });
     void supabase.rpc('record_task_people', args).then(({ data, error: e }) => {
       if (alive) setPeople(e ? [] : ((data ?? []) as Person[]));
     });
     void supabase.rpc('record_task_context', args).then(({ data }) => { if (alive) setOwner(((data ?? null) as { owner_name?: string | null } | null)?.owner_name ?? null); });
     return () => { alive = false; };
-  }, [open, studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, preferenceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const assignable = (people ?? []).filter((p) => p.kind === 'assign');
   const chain = (people ?? []).filter((p) => p.kind === 'escalate');
@@ -88,15 +91,18 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
     if (!valid || busy || !supabase) return;
     setBusy(true);
     const { data: taskId, error: e } = await supabase.rpc('create_record_task', {
-      p_category: mode, ...refArgs({ studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId }),
+      p_category: mode, ...refArgs({ studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, preferenceId }),
       p_title: f.title.trim(), p_description: f.description.trim() || null, p_assignee: f.to, p_priority: f.priority, p_due: f.due,
       p_notes: f.notes.trim() || null, p_reason: mode === 'escalation' ? f.reason.trim() : null, p_request: requestId.current,
     });
     if (e) { setBusy(false); setError(e.message || 'Not saved'); return; } // keep everything typed
     let failed = 0;
-    if (mode === 'escalation' && applicationId && docs.length) {
+    if (mode === 'escalation' && (applicationId || preferenceId) && docs.length) {
       for (const d of docs) {
-        try { await uploadApplicationFile(applicationId, d, { internal: true, source: 'escalation', taskId: taskId as string }); } catch { failed++; }
+        try {
+          if (applicationId) await uploadApplicationFile(applicationId, d, { internal: true, source: 'escalation', taskId: taskId as string });
+          else await uploadThreadFile(`p:${preferenceId}`, d, true); // internal document of the imported application
+        } catch { failed++; }
       }
       if (failed) toast.error('Some documents were not uploaded', 'The escalation was sent. Add the documents in the application\'s internal notes.');
     }
@@ -152,7 +158,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
             <Textarea rows={2} maxLength={2000} value={f.reason} onChange={(e) => set('reason', e.target.value)} />
           </Field>
         )}
-        {mode === 'escalation' && applicationId && (
+        {mode === 'escalation' && (applicationId || preferenceId) && (
           <Field label="Supporting documents" className="sm:col-span-2" hint="Optional · kept with this application, visible to SSI GLOBAL staff only">
             <OptionalDocumentsPicker compact value={docs} onChange={setDocs} max={5} />
           </Field>

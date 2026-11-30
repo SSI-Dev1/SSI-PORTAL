@@ -1,12 +1,14 @@
 // Shared pieces of the Students and Applications dashboards (0070).
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ExternalLink, ListChecks, type LucideIcon } from 'lucide-react';
-import { Badge, Button, Card, Modal, SelectMenu, type SelectOption } from './ui';
+import { ArrowRight, ExternalLink, History, ListChecks, MessageSquare, type LucideIcon } from 'lucide-react';
+import { Badge, Button, Card, Field, Modal, SelectMenu, Textarea, type SelectOption } from './ui';
+import { ApplicationActivityModal } from './ApplicationActivity';
+import { useChat } from '../store/chat';
 import { useToast } from './feedback';
 import { cn, countryFlag, formatDate } from '../lib/utils';
 import {
-  TRACKING_LABELS, TRACKING_TONE, priorityLabel, setTracking, studentNo, trackingLabel,
+  TRACKING_LABELS, TRACKING_TONE, priorityLabel, reasonFor, setTracking, studentNo, threadOf, trackingLabel,
   type AppRecord, type FilterOptions, type TrackingKind,
 } from '../lib/appRecords';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from './RecordTaskModal';
@@ -144,13 +146,19 @@ export function TrackingEditor({ record, opts, onSaved }: { record: AppRecord; o
       options: Object.entries(TRACKING_LABELS[k]).map(([value, label]) => ({ value, label })),
     })),
   ];
-  const save = async (field: TrackingKind | 'priority', v: string) => {
+  // Dropped needs a reason, On Hold asks for one; it is kept in the application's Log Activity.
+  const [ask, setAsk] = useState<{ field: TrackingKind | 'priority'; v: string; need: 'required' | 'optional'; note: string } | null>(null);
+  const save = async (field: TrackingKind | 'priority', v: string, note?: string) => {
+    const need = reasonFor(field, v || null);
+    if (need && note === undefined) { setAsk({ field, v, need, note: '' }); return; }
     setBusy(field);
-    const r = await setTracking(record.record_id, field, v || null);
+    const r = await setTracking(record.record_id, field, v || null, note);
     setBusy('');
     if (!r.ok) { toast.error('Not saved', r.error); return; }
+    setAsk(null);
     if (r.data.changed) { toast.success('Updated', `${fields.find((f) => f.field === field)?.label} saved`); onSaved?.(); }
   };
+  const askLabel = ask ? fields.find((f) => f.field === ask.field)?.options.find((o) => o.value === ask.v)?.label : '';
   return (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {fields.map((f) => (
@@ -164,6 +172,17 @@ export function TrackingEditor({ record, opts, onSaved }: { record: AppRecord; o
           )}
         </div>
       ))}
+      <Modal open={!!ask} onClose={() => setAsk(null)} size="sm" title={`Change to “${askLabel}”`} subtitle={`${studentNo(record.student_no)} · ${record.student_name}`}
+        footer={<>
+          <Button variant="secondary" onClick={() => setAsk(null)}>Cancel</Button>
+          <Button loading={!!busy} disabled={!!ask && ask.need === 'required' && ask.note.trim().length < 5}
+            onClick={() => ask && void save(ask.field, ask.v, ask.note)}>Save</Button>
+        </>}>
+        <Field label={ask?.need === 'required' ? 'Reason (required)' : 'Reason (optional)'} hint="Recorded in the application's Log Activity with your name and the time.">
+          <Textarea rows={3} maxLength={2000} autoFocus value={ask?.note ?? ''} onChange={(e) => setAsk((x) => (x ? { ...x, note: e.target.value } : x))}
+            placeholder="e.g. Student decided not to proceed with the application." />
+        </Field>
+      </Modal>
     </div>
   );
 }
@@ -179,13 +198,20 @@ export function SheetApplicationModal({ record, opts, base, onClose, onSaved }: 
   record: AppRecord | null; opts: FilterOptions | null; base: string; onClose: () => void; onSaved?: () => void;
 }) {
   const { session } = useStore();
+  const { openChat } = useChat();
   const [task, setTask] = useState(false);
+  const [activity, setActivity] = useState(false);
   if (!record) return null;
+  const thread = threadOf(record);
   const label = `${record.student_name} — ${record.university ?? 'University'}${record.programme ? ` · ${record.programme}` : ''}`;
   return (
     <>
       <Modal open onClose={onClose} size="lg" title={record.student_name} subtitle={`${studentNo(record.student_no)} · imported application`}
-        headerActions={canRaiseRecordTasks(session) ? <Button size="sm" variant="secondary" icon={ListChecks} onClick={() => setTask(true)}>Assign Task or Escalate</Button> : undefined}
+        headerActions={<>
+          <Button size="sm" variant="secondary" icon={MessageSquare} onClick={() => openChat(thread)}>Messages</Button>
+          <Button size="sm" variant="secondary" icon={History} onClick={() => setActivity(true)}>Log Activity</Button>
+          {canRaiseRecordTasks(session) && <Button size="sm" variant="secondary" icon={ListChecks} onClick={() => setTask(true)}>Assign Task or Escalate</Button>}
+        </>}
         footer={<>
           <Link to={`${base}/students/${record.student_id}`} className="mr-auto inline-flex items-center gap-1.5 text-sm font-semibold text-rust hover:underline">
             Open student profile <ExternalLink className="h-3.5 w-3.5" />
@@ -204,7 +230,7 @@ export function SheetApplicationModal({ record, opts, base, onClose, onSaved }: 
           </div>
           <div className="rounded-xl border border-line bg-canvas/40 p-3 text-xs text-ink-soft">
             This application came from the student data import. Its university and course are kept as written in the sheet.
-            Create a CRM application from the student profile to add messages and documents for it.
+            Use Messages to talk to the agent and share documents for this application; Log Activity shows its full history.
           </div>
         </div>
         <h4 className="mb-2 mt-6 text-sm font-semibold text-heading">Tracking</h4>
@@ -212,7 +238,8 @@ export function SheetApplicationModal({ record, opts, base, onClose, onSaved }: 
         <h4 className="mb-2 mt-6 text-sm font-semibold text-heading">Assignment and escalation history</h4>
         <RecordTaskHistory studentId={record.student_id} />
       </Modal>
-      <RecordTaskModal open={task} onClose={() => setTask(false)} studentId={record.student_id} recordLabel={label} />
+      <RecordTaskModal open={task} onClose={() => setTask(false)} preferenceId={record.preference_id} recordLabel={label} onSaved={onSaved} />
+      <ApplicationActivityModal threadId={activity ? thread : null} label={`${studentNo(record.student_no)} · ${label}`} onClose={() => setActivity(false)} />
     </>
   );
 }

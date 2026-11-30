@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { supabase } from '../auth/auth';
 import { useStore } from './store';
 import ChatWindow from '../components/ApplicationChat';
-import { FILE_COLUMNS, uploadApplicationFile, type AppFile, type PendingFile } from '../lib/appFiles';
+import { FILE_COLUMNS, uploadApplicationFile, uploadThreadFile, type AppFile, type PendingFile } from '../lib/appFiles';
 
 export interface ChatSummary {
   unread: number;
@@ -73,23 +73,29 @@ export interface ChatApi {
   subscribe(applicationId: string | null, onChange: () => void): () => void;
 }
 
+/** Imported (spreadsheet) application conversations have the id 'p:<imported application id>' (0076). */
+export const importedId = (threadId: string) => (threadId.startsWith('p:') ? threadId.slice(2) : null);
+export const threadIdOf = (r: { application_id?: string | null; preference_id?: string | null }) =>
+  r.application_id ?? (r.preference_id ? `p:${r.preference_id}` : '');
+
 const toMessage = (r: Record<string, unknown>): ChatMessage => ({
-  id: Number(r.id), applicationId: r.application_id as string, senderId: (r.sender_id as string) ?? null, senderName: r.sender_name as string,
+  id: Number(r.id), applicationId: threadIdOf(r as { application_id?: string | null; preference_id?: string | null }), senderId: (r.sender_id as string) ?? null, senderName: r.sender_name as string,
   senderRole: r.sender_role as string, senderOrg: r.sender_org as string, body: r.body as string, clientId: r.client_id as string, createdAt: r.created_at as string,
   internal: !!r.internal, file: (r.file as AppFile | null) ?? null,
 });
 
 const supabaseApi: ChatApi = {
   async summaries() {
-    const { data, error } = await supabase!.rpc('my_application_chats');
+    // 0076: CRM and imported applications (thread id = CRM application id, or 'p:<imported application id>').
+    const { data, error } = await supabase!.rpc('my_chat_threads');
     if (error) throw error;
     const out: Record<string, ChatSummary> = {};
-    for (const r of (data ?? []) as { application_id: string; unread: number; total: number; last_message_at: string | null }[])
-      out[r.application_id] = { unread: Number(r.unread), total: Number(r.total), lastMessageAt: r.last_message_at };
+    for (const r of (data ?? []) as { thread_id: string; unread: number; total: number; last_message_at: string | null }[])
+      out[r.thread_id] = { unread: Number(r.unread), total: Number(r.total), lastMessageAt: r.last_message_at };
     return out;
   },
   async inbox({ search, all, limit }) {
-    const { data, error } = await supabase!.rpc('my_application_chat_inbox', { p_search: search?.trim() || null, p_all: !!all, p_limit: limit ?? 100 });
+    const { data, error } = await supabase!.rpc('my_thread_inbox', { p_search: search?.trim() || null, p_all: !!all, p_limit: limit ?? 100 });
     if (error) throw error;
     return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
       applicationId: r.application_id as string, ref: r.ref as string, student: r.student as string, university: (r.university as string) ?? null,
@@ -98,20 +104,22 @@ const supabaseApi: ChatApi = {
     }));
   },
   async context(applicationId) {
-    const { data, error } = await supabase!.rpc('application_chat_context', { p_application: applicationId });
+    const { data, error } = await supabase!.rpc('thread_context', { p_thread: applicationId });
     if (error) throw error;
     return data as ChatContextInfo;
   },
   async messages(applicationId, { before, limit }) {
-    let q = supabase!.from('application_messages').select(`id, application_id, sender_id, sender_name, sender_role, sender_org, body, client_id, created_at, internal, file_id, file:application_files(${FILE_COLUMNS})`).eq('application_id', applicationId);
+    let q = supabase!.from('application_messages').select(`id, application_id, preference_id, sender_id, sender_name, sender_role, sender_org, body, client_id, created_at, internal, file_id, file:application_files(${FILE_COLUMNS})`);
+    const pref = importedId(applicationId);
+    q = pref ? q.eq('preference_id', pref) : q.eq('application_id', applicationId);
     if (before) q = q.lt('id', before);
     const { data, error } = await q.order('id', { ascending: false }).limit(limit);
     if (error) throw error;
     return (data ?? []).map(toMessage);
   },
   async send(applicationId, body, clientId, opts) {
-    const { data, error } = await supabase!.rpc('send_application_message', {
-      p_application: applicationId, p_body: body, p_client_id: clientId, p_internal: !!opts?.internal, p_file: opts?.fileId ?? null,
+    const { data, error } = await supabase!.rpc('send_thread_message', {
+      p_thread: applicationId, p_body: body, p_client_id: clientId, p_internal: !!opts?.internal, p_file: opts?.fileId ?? null,
     });
     if (error) throw error;
     const row = data as Record<string, unknown>;
@@ -123,17 +131,18 @@ const supabaseApi: ChatApi = {
     return toMessage(row);
   },
   upload(applicationId, p, internal) {
-    return uploadApplicationFile(applicationId, p, { internal, source: 'message' });
+    return importedId(applicationId) ? uploadThreadFile(applicationId, p, internal) : uploadApplicationFile(applicationId, p, { internal, source: 'message' });
   },
   async markRead(applicationId, upto) {
-    const { error } = await supabase!.rpc('mark_application_chat_read', { p_application: applicationId, p_upto: upto });
+    const { error } = await supabase!.rpc('mark_thread_read', { p_thread: applicationId, p_upto: upto });
     if (error) throw error;
   },
   subscribe(applicationId, onChange) {
     if (!supabase) return () => undefined;
     const sb = supabase;
     const tag = `${applicationId ?? 'all'}-${Math.random().toString(36).slice(2, 8)}`;
-    const filter = applicationId ? { filter: `application_id=eq.${applicationId}` } : {};
+    const pref = applicationId ? importedId(applicationId) : null;
+    const filter = applicationId ? { filter: pref ? `preference_id=eq.${pref}` : `application_id=eq.${applicationId}` } : {};
     const channels = ['application_messages', 'application_chat_reads'].map((table) => {
       let seen = false;
       return sb

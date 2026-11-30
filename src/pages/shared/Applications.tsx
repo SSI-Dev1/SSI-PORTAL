@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowUpRight, CheckCircle2, Clock, Download, Eye, FilePlus2, FileStack, FileText, Filter, FolderOpen, MessageSquare, MoreHorizontal, PauseCircle,
+  ArrowUpRight, CheckCircle2, Clock, Download, Eye, FilePlus2, FileStack, FileText, Filter, FolderOpen, History, MessageSquare, MoreHorizontal, PauseCircle,
   RotateCcw, Trash2, UserPlus, XCircle,
 } from 'lucide-react';
 import { Alert, Avatar, Button, Card, DateRangePicker, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Segmented, Table } from '../../components/ui';
@@ -9,6 +9,7 @@ import { useToast } from '../../components/feedback';
 import { ApplicationForm } from '../../components/forms/ApplicationForm';
 import { ApplicationDetailsModal } from '../../components/ApplicationDetailsModal';
 import { ChatButton } from '../../components/ApplicationChat';
+import { ApplicationActivityModal } from '../../components/ApplicationActivity';
 import { useChat } from '../../store/chat';
 import { useLookup, useScoped, useStore } from '../../store/store';
 import { APP_STATUSES } from '../../data/types';
@@ -20,11 +21,13 @@ import { useConfirm } from '../../components/feedback';
 import { PermanentDeleteDialog } from '../../components/PermanentDelete';
 import { PriorityBadge, PrioritySelector, SheetApplicationModal, StatCard, TrackingBadge } from '../../components/RecordsUI';
 import {
-  TRACKING_LABELS, fetchAllRecords, priorityLabel, studentNo, trackingLabel, useAppliedFilters, useApplicationDashboard, useFilterOptions,
+  TRACKING_LABELS, fetchAllRecords, priorityLabel, studentNo, threadOf, trackingLabel, useAppliedFilters, useApplicationDashboard, useFilterOptions,
   type AppRecord,
 } from '../../lib/appRecords';
 
 const PER_PAGE = 10;
+const recordLabel = (r: AppRecord) =>
+  `${r.application_ref ?? studentNo(r.student_no)} · ${r.student_name} — ${r.university ?? 'University'}${r.programme ? ` · ${r.programme}` : ''}`;
 
 export default function Applications() {
   const scoped = useScoped();
@@ -44,6 +47,7 @@ export default function Applications() {
   const [openId, setOpenId] = useState<string | undefined>(params.get('open') ?? undefined);
   const [sheet, setSheet] = useState<AppRecord | null>(null);
   const [taskFor, setTaskFor] = useState<{ r: AppRecord; mode: 'task' | 'escalation' } | null>(null);
+  const [activityFor, setActivityFor] = useState<AppRecord | null>(null);
   const [dragId, setDragId] = useState<string>();
   const [exporting, setExporting] = useState(false);
   const { openChat } = useChat();
@@ -189,7 +193,7 @@ export default function Applications() {
                       <td className="px-3.5 py-3"><PriorityBadge opts={opts} code={r.priority} /></td>
                       <td className="sticky right-0 bg-surface px-3 py-3.5" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center gap-1">
-                          {r.application_id && <ChatButton applicationId={r.application_id} />}
+                          <ChatButton applicationId={threadOf(r)} />
                           <Menu
                             trigger={() => (
                               <button type="button" aria-label="Application actions" className="rounded-lg p-1.5 text-ink-mute hover:bg-canvas hover:text-heading">
@@ -197,12 +201,13 @@ export default function Applications() {
                               </button>
                             )}
                             items={[
-                              { label: 'Application details', icon: Eye, onClick: () => open(r) },
+                              { label: 'View Application', icon: Eye, onClick: () => open(r) },
+                              { label: 'Messages', icon: MessageSquare, onClick: () => openChat(threadOf(r)) },
+                              { label: 'Log Activity', icon: History, onClick: () => setActivityFor(r) },
                               ...(canRaiseRecordTasks(session) ? [
                                 { label: 'Assign to junior', icon: UserPlus, onClick: () => setTaskFor({ r, mode: 'task' }) },
                                 { label: 'Escalate to senior', icon: ArrowUpRight, onClick: () => setTaskFor({ r, mode: 'escalation' }) },
                               ] : []),
-                              ...(r.application_id ? [{ label: 'Messages', icon: MessageSquare, onClick: () => openChat(r.application_id!) }] : []),
                               { label: 'Documents', icon: FolderOpen, onClick: () => navigate(`${scoped.base}/students/${r.student_id}#documents`) },
                               // Admin only (server-checked): CRM applications use the existing delete; imported rows the deletion framework.
                               ...(canDelete ? [{ label: 'Delete', icon: Trash2, danger: true, onClick: () => void removeRecord(r) }] : []),
@@ -278,9 +283,12 @@ export default function Applications() {
       {deletingSheet && <PermanentDeleteDialog kind="imported_application" ids={[deletingSheet.preference_id!]} onClose={() => setDeletingSheet(null)}
         onDeleted={() => { setDeletingSheet(null); void dash.reload(); }} />}
       <SheetApplicationModal record={sheet} opts={opts} base={scoped.base} onClose={() => setSheet(null)} onSaved={() => void dash.reload()} />
+      <ApplicationActivityModal threadId={activityFor ? threadOf(activityFor) : null} onClose={() => setActivityFor(null)}
+        label={activityFor ? recordLabel(activityFor) : ''} />
       <RecordTaskModal open={!!taskFor} onClose={() => setTaskFor(null)} initialMode={taskFor?.mode}
-        studentId={taskFor?.r.application_id ? undefined : taskFor?.r.student_id} applicationId={taskFor?.r.application_id ?? undefined}
-        recordLabel={taskFor ? `${taskFor.r.application_ref ?? studentNo(taskFor.r.student_no)} · ${taskFor.r.student_name} — ${taskFor.r.university ?? 'University'}${taskFor.r.programme ? ` · ${taskFor.r.programme}` : ''}` : ''} />
+        studentId={taskFor?.r.application_id || taskFor?.r.preference_id ? undefined : taskFor?.r.student_id} applicationId={taskFor?.r.application_id ?? undefined}
+        preferenceId={taskFor?.r.application_id ? undefined : taskFor?.r.preference_id ?? undefined}
+        recordLabel={taskFor ? recordLabel(taskFor.r) : ''} />
     </>
   );
 }

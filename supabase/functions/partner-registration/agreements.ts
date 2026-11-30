@@ -392,6 +392,23 @@ export async function staffAgreementAction(admin: SupabaseClient, user: Supabase
     return { ok: true, id: t.id, version: t.version };
   }
 
+  // Template check (final specification): the original template, or the same template personalised with sample
+  // partner details exactly as a partner's MOU will be generated (letterhead and clauses untouched).
+  if (action === 'template_preview' || action === 'template_file_url') {
+    if (!superAdmin && !manager) throw new AgreementFail(403, 'Not allowed.');
+    const { data: t } = await admin.from('agreement_templates').select('id, storage_path, layout, agency_type, version').eq('id', String(body.templateId ?? '')).maybeSingle();
+    if (!t) throw new AgreementFail(404, 'Template not found.');
+    if (action === 'template_file_url') return { url: await signedUrl(admin, String(t.storage_path)) };
+    const { data: blob } = await admin.storage.from(BUCKET).download(String(t.storage_path));
+    if (!blob) throw new AgreementFail(503, 'The template could not be loaded.');
+    const sample = await fillAgreement(new Uint8Array(await blob.arrayBuffer()), {
+      companyName: 'Sample Partner Company Private Limited', countryState: 'Kerala, India', address: '1 Sample Street, Kochi, 682001',
+      representativeName: 'Sample Representative', representativeDesignation: 'Director', agreementDate: todayIST(),
+      reference: 'SAMPLE PREVIEW', templateLabel: `${t.agency_type === 'domestic' ? 'Domestic' : 'International'} v${t.version}`,
+    }, String(t.layout));
+    return { pdf: encodeBase64(sample.bytes), pages: sample.pages };
+  }
+
   if (!/^[0-9a-f-]{36}$/.test(regId)) throw new AgreementFail(400, 'Unknown registration.');
   const { data: reg } = await admin.from('partner_registrations').select('id, reference, company_name, answers, intended_email').eq('id', regId).maybeSingle();
   if (!reg) throw new AgreementFail(404, 'Registration not found.');

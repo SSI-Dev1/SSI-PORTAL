@@ -286,8 +286,11 @@ function SettingsModal({ open, onClose }: { open: boolean; onClose: () => void }
         <Textarea rows={10} value={body} onChange={(e) => setBody(e.target.value)} maxLength={20000} />
       </Field>
       <div className="mt-5 border-t border-line pt-4">
-        <h4 className="text-sm font-semibold text-heading">MOU document</h4>
-        <p className="text-xs text-ink-mute">Emailed with the registration form when an agency confirms a proposal. Sending never marks it signed.{mou ? '' : ' None published yet — no MOU email is sent until you publish one.'}</p>
+        <h4 className="text-sm font-semibold text-heading">Optional MOU email text</h4>
+        <p className="text-xs text-ink-mute">
+          The MOU itself is the master agreement (Partner Registrations → Agreement templates): each partner's MOU is generated from it with their
+          registration details and signed online, so nothing here is required. Text published here is only emailed as an extra copy when an agency confirms.
+          {mou ? '' : ' None published — no extra email is sent.'}</p>
         <Field label="MOU title" className="mt-2"><Input value={mouTitle} onChange={(e) => setMouTitle(e.target.value)} maxLength={160} placeholder="e.g. SSI GLOBAL Memorandum of Understanding" /></Field>
         <Field label="Approved MOU text" className="mt-2"><Textarea rows={8} value={mouBody} onChange={(e) => setMouBody(e.target.value)} maxLength={30000} /></Field>
       </div>

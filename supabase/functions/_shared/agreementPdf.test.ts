@@ -116,3 +116,25 @@ Deno.test('countersigning prints the authorised signatory name and designation (
   const named = await stampSignature(base, 'ssi_domestic_v1', 'ssi', png, '2026-11-30', { name: 'Sam Signer', designation: 'Senior IRM' });
   assert(named.pages === 13 && named.bytes.length > plain.bytes.length, 'name and designation lines added');
 });
+
+Deno.test('stripText removes placeholder text in an area and keeps the rest (urgent update)', async () => {
+  const { stripText } = await import('./agreementPdf.ts');
+  const { PDFDocument, StandardFonts } = await import('npm:pdf-lib@1.17.1');
+  const d = await PDFDocument.create();
+  const pg = d.addPage([592, 768]);
+  const f = await d.embedFont(StandardFonts.TimesRoman);
+  pg.drawText('[PARTNER COMPANY NAME]', { x: 52.5, y: 349.6, size: 11, font: f });
+  pg.drawText('Keep this clause', { x: 52.5, y: 500, size: 11, font: f });
+  const doc = await PDFDocument.load(await d.save());
+  const n = stripText(doc, 0, [{ x: 51, y: 262, w: 492, h: 101 }]);
+  assert(n === 1, `one text run removed (${n})`);
+  const again = await PDFDocument.load(await doc.save());
+  assert(again.getPageCount() === 1, 'still a valid PDF');
+});
+
+Deno.test('signature images must be complete files (urgent update)', async () => {
+  const { signatureImageKind } = await import('./agreementPdf.ts');
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), (c) => c.charCodeAt(0));
+  assert(signatureImageKind(png) === 'png', 'complete PNG accepted');
+  assert(signatureImageKind(png.subarray(0, png.length - 12)) === null, 'truncated PNG refused');
+});

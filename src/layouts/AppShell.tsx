@@ -3,7 +3,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { releaseOrphanedScrollLock } from '../lib/scrollLock';
 import { Bell, BellOff, Building2, CheckCheck, ChevronDown, Eye, Lock, LogOut, Menu as MenuIcon, Search, Settings, Trash2, UserCircle2, WifiOff } from 'lucide-react';
 import { DesktopSidebar, MobileDrawer, chosenDesignation, navFor, navSetKey, useSidebarPrefs, workspaceOf, workspacesFor } from './Sidebar';
-import { orderSections, useSidebarOrder } from '../lib/sidebarOrder';
+import { orderItems, orderSections, useSidebarOrder } from '../lib/sidebarOrder';
 import { useHR } from '../store/hr';
 import { useChat } from '../store/chat';
 import { AttendanceControl } from '../components/AttendanceControl';
@@ -84,8 +84,11 @@ export default function AppShell() {
   }
   const navSet = navSetKey(session, workspace);
   const sharedNav = {
-    sections: orderSections(navFor(session, workspace), sidebarOrder.orders[navSet]),
-    customize: session ? { onSave: (ids: string[] | null) => sidebarOrder.save(navSet, ids) } : undefined,
+    sections: orderItems(orderSections(navFor(session, workspace), sidebarOrder.orders[navSet]), sidebarOrder.orders.__items?.[navSet]),
+    customize: session ? {
+      onSave: (ids: string[] | null) => sidebarOrder.save(navSet, ids),
+      onSaveItems: (section: string, keys: string[] | null) => sidebarOrder.saveItems(navSet, section, keys),
+    } : undefined,
     workspaces,
     currentWorkspace,
     base,

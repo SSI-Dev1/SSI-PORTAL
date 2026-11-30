@@ -22,13 +22,20 @@ const today = () => companyDate(new Date());
 const blank = (): Form => ({ title: '', description: '', to: '', due: today(), priority: 'Normal', notes: '', reason: '' });
 
 /** The record a task is raised from: exactly one of these. */
-export interface TaskRecordRef { studentId?: string | null; applicationId?: string | null; agencyId?: string | null; linkedinId?: string | null; clientId?: string | null }
+export interface TaskRecordRef {
+  studentId?: string | null; applicationId?: string | null; agencyId?: string | null; linkedinId?: string | null; clientId?: string | null;
+  /** 0073: Education Provider, University Partnership, Lead, Profile Assessment. */
+  universityId?: string | null; partnershipId?: string | null; leadId?: string | null; assessmentId?: string | null;
+}
 const refArgs = (r: TaskRecordRef) => ({
   p_student: r.applicationId ? null : r.studentId ?? null, p_app: r.applicationId ?? null,
   p_agency: r.agencyId ?? null, p_linkedin: r.linkedinId ?? null, p_client: r.clientId ?? null,
+  // Only sent when set, so the call also works against a database without 0073.
+  ...(r.universityId ? { p_university: r.universityId } : {}), ...(r.partnershipId ? { p_partnership: r.partnershipId } : {}),
+  ...(r.leadId ? { p_lead: r.leadId } : {}), ...(r.assessmentId ? { p_assessment: r.assessmentId } : {}),
 });
 
-export function RecordTaskModal({ open, onClose, studentId, applicationId, agencyId, linkedinId, clientId, recordLabel, onSaved, initialMode = 'task' }: TaskRecordRef & {
+export function RecordTaskModal({ open, onClose, studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, recordLabel, onSaved, initialMode = 'task' }: TaskRecordRef & {
   open: boolean; onClose: () => void;
   /** Which action is selected when the form opens (both stay available). */
   initialMode?: Mode;
@@ -54,13 +61,13 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
     if (!supabase) { setPeople([]); return; }
     let alive = true;
     setPeople(null);
-    const args = refArgs({ studentId, applicationId, agencyId, linkedinId, clientId });
+    const args = refArgs({ studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId });
     void supabase.rpc('record_task_people', args).then(({ data, error: e }) => {
       if (alive) setPeople(e ? [] : ((data ?? []) as Person[]));
     });
     void supabase.rpc('record_task_context', args).then(({ data }) => { if (alive) setOwner(((data ?? null) as { owner_name?: string | null } | null)?.owner_name ?? null); });
     return () => { alive = false; };
-  }, [open, studentId, applicationId, agencyId, linkedinId, clientId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const assignable = (people ?? []).filter((p) => p.kind === 'assign');
   const chain = (people ?? []).filter((p) => p.kind === 'escalate');
@@ -81,7 +88,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
     if (!valid || busy || !supabase) return;
     setBusy(true);
     const { data: taskId, error: e } = await supabase.rpc('create_record_task', {
-      p_category: mode, ...refArgs({ studentId, applicationId, agencyId, linkedinId, clientId }),
+      p_category: mode, ...refArgs({ studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId }),
       p_title: f.title.trim(), p_description: f.description.trim() || null, p_assignee: f.to, p_priority: f.priority, p_due: f.due,
       p_notes: f.notes.trim() || null, p_reason: mode === 'escalation' ? f.reason.trim() : null, p_request: requestId.current,
     });
@@ -182,17 +189,18 @@ const statusTone: Record<string, 'slate' | 'blue' | 'amber' | 'green' | 'red'> =
 const istDate = (iso: string) => new Date(new Date(iso).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
 /** Tasks and escalations raised from this student (incl. its applications) or application that the user may see. */
-export function RecordTaskHistory({ studentId, applicationId, agencyId, linkedinId, clientId, rev, className }: TaskRecordRef & { rev?: unknown; className?: string }) {
+export function RecordTaskHistory({ studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, rev, className }: TaskRecordRef & { rev?: unknown; className?: string }) {
   const [rows, setRows] = useState<RecordTaskRow[] | null>(null);
   useEffect(() => {
-    if (!supabase || (!studentId && !applicationId && !agencyId && !linkedinId && !clientId)) { setRows([]); return; }
+    if (!supabase || (!studentId && !applicationId && !agencyId && !linkedinId && !clientId && !universityId && !partnershipId && !leadId && !assessmentId)) { setRows([]); return; }
     let alive = true;
     let q = supabase.from('tasks').select('id,title,category,assignee,status,priority,due,created_at,last_note,application_id').eq('kind', 'assignment').not('category', 'is', null);
     q = applicationId ? q.eq('application_id', applicationId) : agencyId ? q.eq('agency_id', agencyId) : linkedinId ? q.eq('linkedin_id', linkedinId)
-      : clientId ? q.eq('client_id', clientId) : q.eq('student_id', studentId!);
+      : clientId ? q.eq('client_id', clientId) : universityId ? q.eq('university_id', universityId) : partnershipId ? q.eq('uni_partnership_id', partnershipId)
+      : leadId ? q.eq('lead_id', leadId) : assessmentId ? q.eq('assessment_id', assessmentId) : q.eq('student_id', studentId!);
     void q.order('created_at', { ascending: false }).limit(50).then(({ data }) => { if (alive) setRows((data ?? []) as RecordTaskRow[]); });
     return () => { alive = false; };
-  }, [studentId, applicationId, agencyId, linkedinId, clientId, rev]);
+  }, [studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, rev]);
   if (!rows?.length) return null;
   const t = companyDate(new Date());
   return (

@@ -222,6 +222,8 @@ export function canOpen(session: { role: 'admin' | 'staff' | 'client'; userRole:
     if (segment === 'messages') return session.userRole === 'super_admin' || session.permissions.includes('applications') || session.permissions.includes('students');
     // Students: view (and edit) with "Students", read only with "Students · View only" (0066).
     if (segment === 'students') return session.userRole === 'super_admin' || session.permissions.includes('students') || session.permissions.includes('students_view');
+    // Profile Assessment (0074): Assessments staff and the student-management departments.
+    if (segment === 'assessments') return session.userRole === 'super_admin' || session.permissions.includes('assessments') || session.permissions.includes('students');
     if (segment === 'work-reports') return session.userRole === 'super_admin' || session.permissions.includes('work_reports') || session.permissions.includes('hr');
     // The Staff Portal has no partner directory or account management.
     if (session.role === 'staff' && segment === 'users') return false;

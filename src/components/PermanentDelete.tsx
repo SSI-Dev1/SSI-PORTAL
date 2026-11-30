@@ -9,9 +9,9 @@ import { useToast } from './feedback';
 import { useAuth } from '../auth/AuthProvider';
 import { rpc } from '../lib/agencies';
 
-export type DeleteKind = 'agency' | 'linkedin' | 'partner' | 'partner_user' | 'branch';
+export type DeleteKind = 'agency' | 'linkedin' | 'partner' | 'partner_user' | 'branch' | 'provider' | 'lead';
 const TYPE_LABEL: Record<DeleteKind, string> = {
-  agency: 'Agency record', linkedin: 'LinkedIn prospect', partner: 'Client / partner organisation', partner_user: 'Partner login account', branch: 'Branch',
+  agency: 'Agency record', linkedin: 'LinkedIn prospect', partner: 'Client / partner organisation', partner_user: 'Partner login account', branch: 'Branch', provider: 'Education Provider', lead: 'Lead',
 };
 
 interface PreviewItem {

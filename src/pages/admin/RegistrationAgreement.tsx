@@ -289,6 +289,21 @@ export function AgreementTemplatesModal({ open, onClose }: { open: boolean; onCl
     setRows((data ?? []) as Template[]);
   }, []);
   useEffect(() => { if (open) void load(); }, [open, load]);
+  // Preview: the template filled with sample partner details, exactly as a partner's MOU is generated.
+  const [previewing, setPreviewing] = useState('');
+  const preview = async (id: string) => {
+    setPreviewing(id);
+    const r = await fn<{ pdf: string }>({ action: 'template_preview', templateId: id });
+    setPreviewing('');
+    if (!r.ok) return toast.error('Preview not available', r.error);
+    const bytes = Uint8Array.from(atob(r.data.pdf), (c) => c.charCodeAt(0));
+    window.open(URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' })), '_blank', 'noopener');
+  };
+  const viewOriginal = async (id: string) => {
+    const r = await fn<{ url: string }>({ action: 'template_file_url', templateId: id });
+    if (!r.ok) return toast.error('Not available', r.error);
+    window.open(r.data.url, '_blank', 'noopener');
+  };
   const upload = async () => {
     if (!file) return;
     setBusy(true);
@@ -308,11 +323,19 @@ export function AgreementTemplatesModal({ open, onClose }: { open: boolean; onCl
                 <span className="min-w-0 flex-1"><b className="text-heading">{t.agency_type === 'domestic' ? 'Domestic' : 'International'} v{t.version}</b> · {t.name}
                   <span className="block text-xs text-ink-mute">{t.pages} pages · {t.requires_annexure ? 'requires Annexure A' : 'no annexure'} · SSI signatory {t.ssi_signatory_name ?? '—'} ({t.ssi_signatory_designation ?? '—'}) · SHA-256 {t.sha256.slice(0, 12)}… · uploaded {fmt(t.uploaded_at)}</span></span>
                 <Badge tone={t.status === 'approved' ? 'green' : t.status === 'draft' ? 'amber' : 'slate'}>{t.status}</Badge>
+                <Button size="sm" variant="ghost" icon={Eye} onClick={() => void viewOriginal(t.id)}>Original</Button>
+                <Button size="sm" variant="secondary" icon={Eye} loading={previewing === t.id} onClick={() => void preview(t.id)}>Preview personalised</Button>
                 {t.status === 'draft' && <Button size="sm" icon={CheckCircle2} onClick={async () => { const r = await rpc('approve_agreement_template', { p_id: t.id }); if (!r.ok) return toast.error('Not approved', r.error); toast.success('Template approved'); void load(); }}>Approve</Button>}
               </li>
             ))}
           </ul>
         )}
+        <Alert tone="info" title="Master agreement and letterhead">
+          The approved template is the master agreement: every partner's MOU is generated from it automatically with their registration details
+          (company name, country / state, address, representative and designation) — no MOU is uploaded per partner. The SSI GLOBAL letterhead
+          (logo, orange header, watermark and dark footer) and every clause come from the template PDF itself and appear on every page unchanged.
+          To change the letterhead or wording, upload a new version and approve it; earlier versions are kept.
+        </Alert>
         <Card className="p-4">
           <div className="mb-3 font-semibold text-heading">Upload a template</div>
           <div className="grid gap-3 sm:grid-cols-2">

@@ -4,7 +4,7 @@
 // fixed, onboarded, closed and completed follow-ups count in the Daily Work Report once each.
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { CalendarClock, CheckCircle2, GraduationCap, Landmark, ListChecks, Pencil, Plus, StickyNote } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Trash2, GraduationCap, Landmark, ListChecks, Pencil, Plus, StickyNote } from 'lucide-react';
 import { Alert, Badge, Button, Card, DatePicker, TimePicker, EmptyState, Field, FilterSelect, Input, Modal, PageHeader, Pagination, SearchInput, Select, Table, Textarea, usePaged } from '../../components/ui';
 import { useToast } from '../../components/feedback';
 import { useStore } from '../../store/store';
@@ -12,6 +12,7 @@ import { supabase } from '../../auth/auth';
 import { matches } from '../../lib/utils';
 import { agencyAccess, fmtDate, fmtWhen, rpc, today } from '../../lib/agencies';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
+import { PermanentDeleteDialog } from '../../components/PermanentDelete';
 import { useScoped } from '../../store/store';
 
 type UpStatus = 'prospect' | 'contacted' | 'in_discussion' | 'meeting_fixed' | 'agreement_sent' | 'onboarded' | 'closed';
@@ -201,6 +202,7 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
   const [task, setTask] = useState(false);
   const [taskRev, setTaskRev] = useState(0);
   const [doneFor, setDoneFor] = useState<UpNote | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [outcome, setOutcome] = useState('');
   useEffect(() => {
     if (!supabase) return;
@@ -241,7 +243,9 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
     <Modal open onClose={onClose} size="xl" title={p.institution_name}
       subtitle={<span className="flex flex-wrap items-center gap-2">{p.reference}<Badge tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Badge></span>}
       headerActions={canRaiseRecordTasks(session) ? <Button size="sm" variant="secondary" icon={ListChecks} onClick={() => setTask(true)}>Assign or escalate</Button> : undefined}
-      footer={<><Button variant="ghost" onClick={onClose}>Close</Button><Button variant="secondary" icon={Pencil} onClick={onEdit}>Edit</Button></>}>
+      footer={<>
+        {session?.userRole === 'super_admin' && !session?.previewOf && <Button variant="ghost" icon={Trash2} className="text-red-600 sm:mr-auto" onClick={() => setDeleting(true)}>Delete</Button>}
+        <Button variant="ghost" onClick={onClose}>Close</Button><Button variant="secondary" icon={Pencil} onClick={onEdit}>Edit</Button></>}>
       <div className="grid gap-5 md:grid-cols-5">
         <div className="space-y-4 md:col-span-3">
           {p.university_id && (
@@ -318,6 +322,7 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
           <Field label="Outcome (optional)"><Textarea rows={3} value={outcome} onChange={(e) => setOutcome(e.target.value)} maxLength={2000} /></Field>
         </Modal>
       )}
+      {deleting && <PermanentDeleteDialog kind="uni_partnership" ids={[p.id]} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); toast.success('University partnership deleted', p.institution_name); onClose(); }} />}
       <RecordTaskModal open={task} onClose={() => setTask(false)} partnershipId={p.id} recordLabel={`University Partnership ${p.reference} · ${p.institution_name}`} onSaved={() => setTaskRev((n) => n + 1)} />
     </Modal>
   );

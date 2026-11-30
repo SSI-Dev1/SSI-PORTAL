@@ -4,7 +4,7 @@
 // Earlier eligibility requests (student + course) are listed here too and keep their review.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, ClipboardCheck, FilePlus2, FileUp, ListChecks, Pencil, Plus, StickyNote } from 'lucide-react';
+import { ArrowRight, Trash2, ClipboardCheck, FilePlus2, FileUp, ListChecks, Pencil, Plus, StickyNote } from 'lucide-react';
 import {
   Alert, Avatar, Badge, Button, Card, DatePicker, EmptyState, Field, FilterSelect, Input, Modal, PageHeader, Pagination, SearchInput, Select, SelectMenu,
   Table, Tabs, Textarea, usePaged,
@@ -18,6 +18,7 @@ import { cn, countryFlag, formatDate, matches, timeAgo, type Tone } from '../../
 import { supabase } from '../../auth/auth';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { AttachmentCard, OptionalDocumentsPicker } from '../../components/AppFilesUI';
+import { PermanentDeleteDialog } from '../../components/PermanentDelete';
 import { uploadAssessmentFile, useApplicationFiles, type PendingFile } from '../../lib/appFiles';
 
 const tone: Record<AssessmentStatus, Tone> = { Pending: 'amber', 'In Review': 'blue', Eligible: 'green', 'Not Eligible': 'red' };
@@ -271,6 +272,7 @@ function AssessmentDetail({ row, name, onClose, onEdit, onChanged }: { row: Row;
   const [task, setTask] = useState(false);
   const [taskRev, setTaskRev] = useState(0);
   const [appFor, setAppFor] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const files = useApplicationFiles({ assessmentId: row.id });
   useEffect(() => {
     if (!supabase) return;
@@ -337,6 +339,7 @@ function AssessmentDetail({ row, name, onClose, onEdit, onChanged }: { row: Row;
       subtitle={<span className="flex flex-wrap items-center gap-2">{row.reference ?? 'Eligibility request'}<Badge tone={tone[row.status]} dot>{row.status}</Badge>{row.application_id && <Badge tone="navy">In Applications</Badge>}</span>}
       headerActions={staff && canRaiseRecordTasks(session) ? <Button size="sm" variant="secondary" icon={ListChecks} onClick={() => setTask(true)}>Assign or escalate</Button> : undefined}
       footer={<>
+        {session?.userRole === 'super_admin' && !session?.previewOf && <Button variant="ghost" icon={Trash2} className="text-red-600 sm:mr-auto" onClick={() => setDeleting(true)}>Delete</Button>}
         <Button variant="ghost" onClick={onClose}>Close</Button>
         {!row.application_id && <Button variant="secondary" icon={Pencil} onClick={onEdit}>Edit profile</Button>}
         {row.student_id && <Button variant="secondary" onClick={() => navigate(`${scoped.base}/students/${row.student_id}`)}>Open student</Button>}
@@ -403,6 +406,7 @@ function AssessmentDetail({ row, name, onClose, onEdit, onChanged }: { row: Row;
           </section>
         </div>
       </div>
+      {deleting && <PermanentDeleteDialog kind="assessment" ids={[row.id]} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); toast.success('Profile assessment deleted', name); onChanged(); onClose(); }} />}
       <RecordTaskModal open={task} onClose={() => setTask(false)} assessmentId={row.id} recordLabel={`Profile Assessment · ${name}`} onSaved={() => setTaskRev((n) => n + 1)} />
       {appFor && <ApplicationForm open onClose={() => setAppFor(null)} studentId={appFor} courseId={row.course_id ?? undefined} onSaved={(id) => void linked(id)} />}
     </Modal>

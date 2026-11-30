@@ -54,6 +54,12 @@ type Admin = SupabaseClient;
 /** Emails the published MOU (if any) and records the outcome on its own. */
 async function sendMou(admin: Admin, prospectId: string, proposalId: string | null, actor: string | null) {
   const { data: doc } = await admin.from('mou_documents').select('title, body').eq('active', true).maybeSingle();
+  // Final specification: with a published master agreement the MOU is generated from it and signed online in the
+  // registration form, so no separate MOU email is needed (and none is recorded as missing).
+  if (!doc) {
+    const { count } = await admin.from('agreement_templates').select('id', { count: 'exact', head: true }).eq('status', 'approved');
+    if ((count ?? 0) > 0) return 'not_needed';
+  }
   if (!doc) { await admin.rpc('record_agency_email', { p_prospect: prospectId, p_proposal: proposalId, p_kind: 'mou', p_status: 'not_configured', p_message: null, p_detail: 'No MOU document is published', p_actor: actor }); return 'not_configured'; }
   const { data: a } = await admin.from('agency_prospects').select('company_name, contact_name, email').eq('id', prospectId).maybeSingle();
   const { data: pr } = proposalId ? await admin.from('agency_proposals').select('reference, recipient_name, recipient_email, company_name').eq('id', proposalId).maybeSingle() : { data: null };
@@ -176,6 +182,7 @@ Deno.serve(async (req) => {
       if (kind === 'mou') {
         const r = await sendMou(admin, prospectId, proposalId, me);
         if (r === 'not_configured') throw new Fail(409, 'No MOU document is published. An administrator publishes it in Agencies → Proposal terms & settings.');
+        if (r === 'not_needed') return json(200, { ok: true, notNeeded: true, message: 'No separate MOU email is needed: the MOU is generated from the published master agreement and signed in the registration form.' }, origin);
         return json(r === 'accepted' ? 200 : 502, r === 'accepted' ? { ok: true } : { error: 'The MOU email could not be sent. Try again later.' }, origin);
       }
       const { data: g } = await admin.rpc('reissue_agency_registration_link', { p_prospect: prospectId });

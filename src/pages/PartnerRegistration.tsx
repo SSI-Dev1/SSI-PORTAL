@@ -346,7 +346,7 @@ function FieldInput({ f, value, error, flagged, onChange, onBlur, file, token, o
       </div>
     );
   }
-  if (f.type === 'file') return <div><FileField f={f} file={file} token={token} onFile={onFile} flagged={flagged} /></div>;
+  if (f.type === 'file') return <div><FileField f={f} file={file} token={token} onFile={onFile} flagged={flagged} error={file ? undefined : error} /></div>;
   if (f.key === 'registered_email') {
     return <div className="sm:col-span-full"><EmailVerify f={f} value={s} error={error} onChange={onChange} onBlur={onBlur} token={token} enabled={emailVerification} verified={verified} onVerified={onVerified} /></div>;
   }
@@ -369,7 +369,7 @@ function FieldInput({ f, value, error, flagged, onChange, onBlur, file, token, o
   );
 }
 
-function FileField({ f, file, token, onFile, flagged }: { f: FormField; file?: FileInfo; token: string; onFile: (f: FileInfo) => void; flagged: boolean }) {
+function FileField({ f, file, token, onFile, flagged, error }: { f: FormField; file?: FileInfo; token: string; onFile: (f: FileInfo) => void; flagged: boolean; error?: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const accept = (f.accept ?? ['pdf', 'image']).flatMap((a) => (a === 'pdf' ? ['.pdf', 'application/pdf'] : ['.jpg', '.jpeg', '.png', 'image/jpeg', 'image/png'])).join(',');
@@ -389,13 +389,14 @@ function FileField({ f, file, token, onFile, flagged }: { f: FormField; file?: F
   };
   return (
     <div>
-      <div className="mb-1.5 text-sm font-medium text-heading">{f.label}{flagged && <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">Please check</span>}</div>
-      <label className={cn('flex cursor-pointer items-center gap-3 rounded-xl border border-dashed bg-canvas px-4 py-3 text-sm transition focus-within:ring-2 focus-within:ring-brand-300', file ? 'border-emerald-400' : 'border-line hover:border-brand-300')}>
+      <div className="mb-1.5 text-sm font-medium text-heading">{f.label}{f.required && <span className="ml-0.5 text-red-600" aria-label="required"> *</span>}{flagged && <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">Please check</span>}</div>
+      <label className={cn('flex cursor-pointer items-center gap-3 rounded-xl border border-dashed bg-canvas px-4 py-3 text-sm transition focus-within:ring-2 focus-within:ring-brand-300', file ? 'border-emerald-400' : error ? 'border-red-400' : 'border-line hover:border-brand-300')}>
         {file ? <FileCheck2 className="h-5 w-5 shrink-0 text-emerald-500" /> : <Upload className="h-5 w-5 shrink-0 text-rust" />}
         <span className="min-w-0 flex-1 truncate text-ink-soft">{busy ? 'Uploading…' : file ? `${file.name} · ${Math.max(1, Math.round(file.size / 1024))} KB — choose another to replace` : f.hint ?? (f.accept?.length === 1 && f.accept[0] === 'pdf' ? 'Choose a PDF…' : 'Choose a PDF, JPG or PNG…')}</span>
         <input type="file" accept={accept} className="sr-only" disabled={busy} onChange={(e) => { const p = e.target.files?.[0]; if (p) void upload(p); e.target.value = ''; }} />
       </label>
       {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
+      {!err && error && <p className="mt-1 text-xs text-red-600" role="alert">{error}</p>}
     </div>
   );
 }

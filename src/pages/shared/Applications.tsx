@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowUpRight, CheckCircle2, Clock, Download, Eye, FilePlus2, FileStack, FileText, Filter, FolderOpen, MessageSquare, MoreHorizontal, PauseCircle,
-  RotateCcw, UserPlus, XCircle,
+  RotateCcw, Trash2, UserPlus, XCircle,
 } from 'lucide-react';
 import { Alert, Avatar, Button, Card, DateRangePicker, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Segmented, Table } from '../../components/ui';
 import { useToast } from '../../components/feedback';
@@ -16,6 +16,8 @@ import { appStatusColor, cn, countryFlag, formatDate, fullName } from '../../lib
 import { partnerCan } from '../../auth/roles';
 import { RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { exportCsv } from '../../components/hr';
+import { useConfirm } from '../../components/feedback';
+import { PermanentDeleteDialog } from '../../components/PermanentDelete';
 import { PriorityBadge, PrioritySelector, SheetApplicationModal, StatCard, TrackingBadge } from '../../components/RecordsUI';
 import {
   TRACKING_LABELS, fetchAllRecords, priorityLabel, studentNo, trackingLabel, useAppliedFilters, useApplicationDashboard, useFilterOptions,
@@ -27,7 +29,9 @@ const PER_PAGE = 10;
 export default function Applications() {
   const scoped = useScoped();
   const lk = useLookup();
-  const { actions, session } = useStore();
+  const { actions, session, canDelete } = useStore();
+  const confirm = useConfirm();
+  const [deletingSheet, setDeletingSheet] = useState<AppRecord | null>(null);
   const toast = useToast();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -69,6 +73,17 @@ export default function Applications() {
   const filtered = Object.values(fl.applied).some(Boolean);
   const open = (r: AppRecord) => (r.application_id ? setOpenId(r.application_id) : setSheet(r));
   const quickStage = (s: string) => fl.quick('status', fl.applied.status === s ? '' : s);
+
+  const removeRecord = async (r: AppRecord) => {
+    if (!r.application_id) { setDeletingSheet(r); return; }
+    const ok = await confirm({
+      title: 'Delete application?',
+      message: `${r.application_ref ?? 'This application'} · ${r.student_name} — ${r.university ?? ''} will be permanently removed with its messages, documents and history. This cannot be undone.`,
+      confirmLabel: 'Delete application', danger: true,
+    });
+    if (!ok) return;
+    if (await actions.removeApplication(r.application_id)) { toast.success('Application deleted', r.student_name); void dash.reload(); }
+  };
 
   const doExport = async () => {
     setExporting(true);
@@ -189,6 +204,8 @@ export default function Applications() {
                               ] : []),
                               ...(r.application_id ? [{ label: 'Messages', icon: MessageSquare, onClick: () => openChat(r.application_id!) }] : []),
                               { label: 'Documents', icon: FolderOpen, onClick: () => navigate(`${scoped.base}/students/${r.student_id}#documents`) },
+                              // Admin only (server-checked): CRM applications use the existing delete; imported rows the deletion framework.
+                              ...(canDelete ? [{ label: 'Delete', icon: Trash2, danger: true, onClick: () => void removeRecord(r) }] : []),
                             ]}
                           />
                         </div>
@@ -258,6 +275,8 @@ export default function Applications() {
 
       <ApplicationForm open={formOpen} onClose={() => setFormOpen(false)} onSaved={(id) => { void dash.reload(); setOpenId(id); }} />
       <ApplicationDetailsModal app={scoped.applications.find((a) => a.id === openId)} onClose={() => setOpenId(undefined)} />
+      {deletingSheet && <PermanentDeleteDialog kind="imported_application" ids={[deletingSheet.preference_id!]} onClose={() => setDeletingSheet(null)}
+        onDeleted={() => { setDeletingSheet(null); void dash.reload(); }} />}
       <SheetApplicationModal record={sheet} opts={opts} base={scoped.base} onClose={() => setSheet(null)} onSaved={() => void dash.reload()} />
       <RecordTaskModal open={!!taskFor} onClose={() => setTaskFor(null)} initialMode={taskFor?.mode}
         studentId={taskFor?.r.application_id ? undefined : taskFor?.r.student_id} applicationId={taskFor?.r.application_id ?? undefined}

@@ -11,6 +11,8 @@ export interface AppFile {
   id: string;
   application_id: string | null;
   assessment_id?: string | null;
+  /** 0076: an imported (spreadsheet) application. */
+  preference_id?: string | null;
   student_id: string | null;
   doc_name: string;
   doc_type: string;
@@ -26,7 +28,7 @@ export interface AppFile {
   uploader_org: string;
   created_at: string;
 }
-export const FILE_COLUMNS = 'id, application_id, assessment_id, student_id, doc_name, doc_type, description, file_name, size, mime, storage_path, internal, source, uploader_name, uploader_role, uploader_org, created_at';
+export const FILE_COLUMNS = 'id, application_id, assessment_id, preference_id, student_id, doc_name, doc_type, description, file_name, size, mime, storage_path, internal, source, uploader_name, uploader_role, uploader_org, created_at';
 
 /** A file chosen in a form, with the name / type the user gives it. */
 export interface PendingFile {
@@ -59,6 +61,25 @@ export async function uploadApplicationFile(applicationId: string, p: PendingFil
   if (!rec.uploaded) {
     const up = await supabase.storage.from(APP_FILES_BUCKET).upload(rec.path, p.file, { contentType: prepared.mime, upsert: false });
     // A retry after a lost response: the file may already be there.
+    if (up.error && !/exists|Duplicate/i.test(up.error.message)) throw new Error('The file was rejected by the server.');
+    const fin = await supabase.rpc('finish_application_file', { p_id: rec.id });
+    if (fin.error) throw new Error(message(fin.error));
+  }
+  return rec.id;
+}
+
+/** A document sent in an imported application's conversation (thread id 'p:<id>', 0076). Same upload steps. */
+export async function uploadThreadFile(threadId: string, p: PendingFile, internal: boolean) {
+  if (!supabase) throw new Error('Not configured');
+  const prepared = await prepareUpload(p.file);
+  const { data, error } = await supabase.rpc('create_thread_file', {
+    p_thread: threadId, p_doc_name: p.docName.trim() || p.docType, p_doc_type: p.docType, p_description: p.description.trim() || null,
+    p_file_name: prepared.safeName, p_size: p.file.size, p_mime: prepared.mime, p_internal: internal, p_request: p.key,
+  });
+  if (error) throw new Error(message(error));
+  const rec = data as { id: string; path: string; uploaded: boolean };
+  if (!rec.uploaded) {
+    const up = await supabase.storage.from(APP_FILES_BUCKET).upload(rec.path, p.file, { contentType: prepared.mime, upsert: false });
     if (up.error && !/exists|Duplicate/i.test(up.error.message)) throw new Error('The file was rejected by the server.');
     const fin = await supabase.rpc('finish_application_file', { p_id: rec.id });
     if (fin.error) throw new Error(message(fin.error));

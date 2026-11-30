@@ -39,6 +39,9 @@ export interface AppRecord {
   assigned_to: string | null;
 }
 
+/** Conversation / activity id of an application (0076): the CRM application id, or 'p:<imported application id>'. */
+export const threadOf = (r: Pick<AppRecord, 'application_id' | 'preference_id'>) => r.application_id ?? `p:${r.preference_id}`;
+
 export interface Breakdown {
   offer: Record<string, number>;
   current: Record<string, number>;
@@ -209,8 +212,16 @@ export async function fetchAllRecords(fn: 'application_dashboard' | 'student_das
   return rpc<AppDashboard & StudentDashboard>(fn, { f: cleanFilters(f), p_offset: 0, p_limit: 5000 });
 }
 
-export const setTracking = (record: string, field: TrackingKind | 'priority', value: string | null) =>
-  rpc<{ changed: boolean }>('set_application_tracking', { p_record: record, p_field: field, p_value: value ?? '' });
+export const setTracking = (record: string, field: TrackingKind | 'priority', value: string | null, note?: string) =>
+  rpc<{ changed: boolean }>('set_application_tracking', { p_record: record, p_field: field, p_value: value ?? '', ...(note?.trim() ? { p_note: note.trim() } : {}) });
+
+/** 0076: a status that needs a reason (Dropped) or asks for one (On Hold); kept in the application's Log Activity. */
+export const reasonFor = (field: TrackingKind | 'priority', v: string | null): 'required' | 'optional' | null => {
+  if (!v) return null;
+  if ((field === 'stage' && v === 'dropped') || (field === 'current' && v.startsWith('dropped'))) return 'required';
+  if ((field === 'stage' && v === 'on_hold') || (field === 'current' && v.startsWith('on_hold'))) return 'optional';
+  return null;
+};
 
 /** Pending filters until "Apply Filters"; search applies as you type (debounced). */
 export function useAppliedFilters(initial: RecordFilters = {}) {

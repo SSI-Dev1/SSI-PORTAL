@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, CheckCircle2, Circle, ExternalLink, ListChecks, Save, Trash2 } from 'lucide-react';
+import { Check, CheckCircle2, Circle, ExternalLink, History, ListChecks, Save, Trash2 } from 'lucide-react';
 import { Badge, Button, Field, Input, Modal, Progress, Select, SelectMenu, type SelectOption } from './ui';
 import { ChatButton } from './ApplicationChat';
+import { ApplicationActivityModal } from './ApplicationActivity';
 import { useConfirm, useToast } from './feedback';
 import { useLookup, useScoped, useStore } from '../store/store';
 import { APP_STATUSES, type AppStatus, type Application } from '../data/types';
@@ -102,6 +103,7 @@ export function ApplicationDetailsModal({ app, onClose }: { app?: Application; o
   const [assignError, setAssignError] = useState('');
   const [taskOpen, setTaskOpen] = useState(false);
   const [taskRev, setTaskRev] = useState(0);
+  const [activityOpen, setActivityOpen] = useState(false);
 
   useEffect(() => {
     if (app) {
@@ -334,7 +336,10 @@ export function ApplicationDetailsModal({ app, onClose }: { app?: Application; o
             <ApplicationTracking applicationId={app.id} />
 
             <ApplicationDocuments applicationId={app.id} studentName={fullName(student)} appRef={app.ref}
-              action={<ChatButton applicationId={app.id} label />} />
+              action={<div className="flex items-center gap-1.5">
+                <ChatButton applicationId={app.id} label />
+                <Button size="sm" variant="secondary" icon={History} onClick={() => setActivityOpen(true)}>Log Activity</Button>
+              </div>} />
 
             {internal && canRaiseRecordTasks(session) && <RecordTaskHistory applicationId={app.id} rev={taskRev} />}
 
@@ -361,6 +366,8 @@ export function ApplicationDetailsModal({ app, onClose }: { app?: Application; o
           </div>
         </div>
       </div>
+      <ApplicationActivityModal threadId={activityOpen ? app.id : null} onClose={() => setActivityOpen(false)}
+        label={`${app.ref} · ${fullName(student)}${uni ? ` — ${uni.name}` : ''}`} />
       {internal && canRaiseRecordTasks(session) && (
         <RecordTaskModal open={taskOpen} onClose={() => setTaskOpen(false)} applicationId={app.id}
           recordLabel={`${app.ref} · ${fullName(student)}${uni ? ` — ${uni.name}` : ''}`} onSaved={() => setTaskRev((n) => n + 1)} />

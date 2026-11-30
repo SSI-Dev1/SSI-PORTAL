@@ -16,6 +16,7 @@ import {
   MapPin,
   Pencil,
   Phone,
+  History,
   Trash2,
   User,
   Wallet,
@@ -27,6 +28,7 @@ import { ApplicationForm } from '../../components/forms/ApplicationForm';
 import { DocumentUpload } from '../../components/forms/DocumentUpload';
 import { ApplicationDetailsModal } from '../../components/ApplicationDetailsModal';
 import { ChatButton } from '../../components/ApplicationChat';
+import { ApplicationActivityModal } from '../../components/ApplicationActivity';
 import { useLookup, useScoped, useStore } from '../../store/store';
 import { countryFlag, fileSize, formatDate, fullName, timeAgo } from '../../lib/utils';
 import { studentTone } from './Students';
@@ -38,7 +40,7 @@ import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../c
 import { PriorityBadge, SheetApplicationModal, TrackingBadge } from '../../components/RecordsUI';
 import { AttachmentCard } from '../../components/AppFilesUI';
 import { useApplicationFiles } from '../../lib/appFiles';
-import { priorityLabel, trackingLabel, useApplicationDashboard, useFilterOptions, useTrackingLog, type AppRecord, type TrackingKind } from '../../lib/appRecords';
+import { priorityLabel, threadOf, trackingLabel, useApplicationDashboard, useFilterOptions, useTrackingLog, type AppRecord, type TrackingKind } from '../../lib/appRecords';
 
 type Tab = 'overview' | 'applications' | 'documents';
 
@@ -58,6 +60,7 @@ export default function StudentProfile() {
   const records = recs.data?.rows ?? [];
   const { opts } = useFilterOptions();
   const [sheet, setSheet] = useState<AppRecord | null>(null);
+  const [activity, setActivity] = useState<AppRecord | null>(null);
   const staffView = session?.role !== 'client';
   const log = useTrackingLog(id, staffView);
   const [edit, setEdit] = useState(false);
@@ -304,7 +307,9 @@ export default function StudentProfile() {
                       <span className="text-[11px] text-ink-mute">{r.status_label}</span>
                     </span>
                   </button>
-                  {r.application_id && <ChatButton applicationId={r.application_id} />}
+                  <ChatButton applicationId={threadOf(r)} />
+                  <button type="button" onClick={() => setActivity(r)} aria-label="Log Activity" title="Log Activity"
+                    className="rounded-lg p-1.5 text-ink-mute hover:bg-canvas hover:text-heading"><History className="h-4 w-4" /></button>
                 </div>
               ))}
             </div>
@@ -348,6 +353,8 @@ export default function StudentProfile() {
       <ApplicationForm open={newApp} onClose={() => setNewApp(false)} studentId={s.id} onSaved={(aid) => { setTab('applications'); setOpenApp(aid); }} />
       <DocumentUpload open={upload} onClose={() => { setUpload(false); }} studentId={s.id} />
       <ApplicationDetailsModal app={scoped.applications.find((a) => a.id === openApp)} onClose={() => setOpenApp(undefined)} />
+      <ApplicationActivityModal threadId={activity ? threadOf(activity) : null} onClose={() => setActivity(null)}
+        label={activity ? `${activity.application_ref ?? 'Imported application'} · ${activity.university ?? 'University'}${activity.programme ? ` · ${activity.programme}` : ''}` : ''} />
       <SheetApplicationModal record={sheet} opts={opts} base={scoped.base} onClose={() => setSheet(null)} onSaved={() => void recs.reload()} />
     </>
   );

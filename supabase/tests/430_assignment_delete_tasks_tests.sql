@@ -168,7 +168,7 @@ insert into ids select 'pending', public.save_my_task(null, 'Call Sterling about
 insert into ids select 'again', public.save_my_task(null, 'Call Sterling about documents', 'Missing transcripts', 'High', null, null, 'Sterling PS', 'ask for scans', 'pending_work', '11111111-1111-4111-8111-111111111111');
 select pg_temp.check((select count(distinct id) from ids) = 1, 'the same request saves one task (no duplicates on retry)');
 insert into ids select 'plan', public.save_my_task(null, 'Contact Sterling Education regarding pending documents', null, 'Medium', null, null, 'Sterling PS', null, 'tomorrows_plan', null);
-select pg_temp.check((select start_date = (public.my_pending_work() ->> 'next_day')::date and status = 'Not Started' and assigned_by = auth.uid() and assigned_to = auth.uid()
+select pg_temp.check((select start_date = (public.my_pending_work() ->> 'next_day')::date and status = 'New' and assigned_by = auth.uid() and assigned_to = auth.uid()
   from public.tasks where id = (select id from ids where k = 'plan')), 'Tomorrow''s Plan defaults to the next working day, open, own task');
 select pg_temp.check(exists (select 1 from jsonb_array_elements(public.my_pending_work() -> 'my_tasks') x where x ->> 'id' = (select id from ids where k = 'pending') and (x ->> 'manual')::boolean),
   'manual task in Pending Work, flagged manual');

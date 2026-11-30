@@ -48,7 +48,7 @@ end $$;
 begin;
 select pg_temp.act_as(:mgr);
 select public.save_assignment(null, 'Prepare partner pitch deck', 'For the March roadshow', :po, 'High', '2026-12-15 18:00+05:30', '2026-12-01') as a1 \gset
-select pg_temp.check((select kind = 'assignment' and status = 'Not Started' and assigned_by = :mgr and assigned_to = :po and progress = 0 from public.tasks where id = :'a1'),
+select pg_temp.check((select kind = 'assignment' and status = 'Assigned' and assigned_by = :mgr and assigned_to = :po and progress = 0 from public.tasks where id = :'a1'),
   'a manager assigns work to their team member');
 select pg_temp.denied(format($$select public.save_assignment(null, 'Outside team', null, %L, 'Normal', now() + interval '2 days')$$, :pso),
   'a manager cannot assign outside their team', '%your team%');
@@ -66,7 +66,7 @@ select pg_temp.denied(format($$select public.save_assignment(%L, 'Change mine', 
   'the assignee cannot change title or deadline', '%Only whoever assigned%');
 select public.update_assignment_progress(:'a1', 'In Progress', 40, 'Drafted the outline');
 select pg_temp.check((select status = 'In Progress' and progress = 40 and last_note = 'Drafted the outline' from public.tasks where id = :'a1'), 'the assignee updates status and progress');
-select pg_temp.denied(format($$select public.update_assignment_progress(%L, 'On Hold', 40, null)$$, :'a1'), 'on hold needs a reason', '%on hold%');
+select pg_temp.denied(format($$select public.update_assignment_progress(%L, 'On Hold', 40, null)$$, :'a1'), 'pending (on hold) needs a reason', '%pending%');
 select public.update_assignment_progress(:'a1', 'Completed', 10, null);
 select pg_temp.check((select status = 'Completed' and progress = 100 and done and completed_at is not null from public.tasks where id = :'a1'), 'completed means 100% and done');
 select pg_temp.check((select count(*) from public.task_events where task_id = :'a1') = 3, 'history: created, progress, completed');
@@ -80,8 +80,9 @@ select pg_temp.act_as(:pso);
 select pg_temp.check((select count(*) from public.tasks where id = :'a1') = 0, 'an employee outside the team cannot see it');
 select pg_temp.act_as(:hr);
 select pg_temp.check((select count(*) from public.tasks where id = :'a1') = 1, 'HR sees every assignment');
-select public.save_assignment(null, 'Update HR policy acknowledgement', null, :pso, 'Normal', now() + interval '5 days') as a2 \gset
-select pg_temp.check((select assigned_to = :pso from public.tasks where id = :'a2'), 'HR can assign to anyone');
+-- 0079: HR sees every assignment but assigns only down its own reporting line.
+select pg_temp.denied(format($$select public.save_assignment(null, 'Update HR policy acknowledgement', null, %L, 'Normal', now() + interval '5 days')$$, :pso),
+  'HR cannot assign outside its reporting line (hierarchy)', '%your team%');
 
 select pg_temp.act_as(:mgr);
 select public.update_assignment_progress(:'a1', 'In Progress', 80, 'Reopened for changes');

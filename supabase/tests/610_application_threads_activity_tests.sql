@@ -142,6 +142,10 @@ select pg_temp.act_as(:app);
 select pg_temp.denied($q$insert into public.application_tracking_log (record_id, field) values ('p:x', 'stage')$q$, 'no client writes to the history');
 
 \echo '== assign / escalate an imported application'
+-- 0079: escalation goes to the reporting manager; give the Applications team member one for this test.
+select pg_temp.trusted();
+update public.employees set reporting_manager_id = '00000000-0000-0000-0000-0000000000f2' where id = :app;
+select pg_temp.act_as(:app);
 select pg_temp.check((select count(*) from public.record_task_people(p_preference => :p1::uuid)) > 0, 'people to assign / escalate to');
 select pg_temp.check((public.record_task_context(p_preference => :p1::uuid) ->> 'label') like 'Application STU%Sheet Uni', 'record label');
 select public.create_record_task('escalation', null, null, 'Passport still missing', null,

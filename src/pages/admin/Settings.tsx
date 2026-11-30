@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Bell, Building2, Palette, SunMoon, User, UsersRound } from 'lucide-react';
 import { AccountSecurityCard, AuditLogCard } from '../../components/SecurityPanels';
@@ -8,6 +8,7 @@ import { ThemeSegmented } from '../../components/ThemeSwitcher';
 import { Avatar, Button, Card, CardHeader, Field, Input, PageHeader, Switch } from '../../components/ui';
 import { LogoMark } from '../../components/brand';
 import { useToast } from '../../components/feedback';
+import { OrgCountersignSettings } from '../../components/OrgCountersignSettings';
 
 const BRAND = [
   ['Primary navy', '#06242F'],
@@ -21,6 +22,12 @@ export default function Settings() {
   const toast = useToast();
   const [name, setName] = useState(realSession?.name ?? '');
   const superAdmin = realSession?.userRole === 'super_admin';
+  // ?section=countersign (link from the countersign dialog) scrolls to the counter-signature settings.
+  useEffect(() => {
+    if (!/section=countersign/.test(window.location.hash)) return;
+    const t = window.setTimeout(() => document.getElementById('countersign')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400);
+    return () => window.clearTimeout(t);
+  }, []);
   const [prefs, setPrefs] = useState({ statusEmails: true, weeklyDigest: true, partnerSignups: false, smsAlerts: false });
 
   return (
@@ -61,6 +68,7 @@ export default function Settings() {
               </div>
             </Card>
           )}
+          {superAdmin && <OrgCountersignSettings />}
           {superAdmin && <AuditLogCard />}
           <Card>
             <CardHeader title="Organisation" action={<Building2 className="h-5 w-5 text-ink-mute" />} />

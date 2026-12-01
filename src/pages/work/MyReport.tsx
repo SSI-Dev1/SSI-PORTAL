@@ -151,6 +151,8 @@ export default function MyReport() {
     if (k === 'template' && !p.get('date')) p.set('date', date);
     setParams(p, { replace: true });
   };
+  // Team figures of the Application Team report (0078) list their applications too (0084).
+  const queueKeys = new Set(data.metricSources.filter((x) => x.templateId === templateId && x.kind === 'pending' && (x.pending ?? '').startsWith('apps_')).map((x) => x.fieldKey));
   const allLoggable = [...new Set(data.metricSources.filter((x) => x.templateId === templateId).flatMap((x) => x.activityTypes))]
     .filter((t) => data.activityTypes.find((a) => a.id === t)?.source === 'logged')
     // Application Team (0078): Deposit Confirmed and CAS Received come only from the application's payment / visa status.
@@ -220,7 +222,7 @@ export default function MyReport() {
       )}
 
       {/* Activity breakdown */}
-      {view && <ActivityBreakdown view={view} onShow={(key, label) => setShowing({ key, label })} />}
+      {view && <ActivityBreakdown view={view} onShow={(key, label) => setShowing({ key, label })} queueKeys={queueKeys} />}
 
       {/* Timeline + pending */}
       <div className="mb-5 grid gap-5 xl:grid-cols-5">
@@ -264,6 +266,7 @@ export default function MyReport() {
         </>}
       </div>
       <MetricActivitiesModal open={!!showing} onClose={() => setShowing(null)} label={showing?.label ?? ''} canVoid={editable}
+        template={templateId} date={date} fieldKey={showing?.key}
         metric={showing ? (typeof metrics[showing.key] === 'number' ? { value: metrics[showing.key] as number, kind: 'activity' } : (metrics[showing.key] as MetricValue | undefined)) : undefined} />
       <QuickLogModal open={!!logFor} onClose={() => setLogFor(null)} types={logFor ?? []} />
       <MyTaskModal open={!!taskModal} onClose={() => setTaskModal(null)} origin={taskModal?.origin ?? 'pending_work'} taskId={taskModal?.taskId}
@@ -273,7 +276,7 @@ export default function MyReport() {
 }
 
 /** Every report head, grouped as in the template; open counts are labelled; tap a figure to see its work. */
-export function ActivityBreakdown({ view, onShow }: { view: ReportView; onShow?: (key: string, label: string) => void }) {
+export function ActivityBreakdown({ view, onShow, queueKeys = new Set<string>() }: { view: ReportView; onShow?: (key: string, label: string) => void; queueKeys?: Set<string> }) {
   const sections = view.sections.filter((s) => s.counts.length);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   if (!sections.length) return null;
@@ -296,7 +299,7 @@ export function ActivityBreakdown({ view, onShow }: { view: ReportView; onShow?:
                   {s.counts.map((c) => (
                     <li key={c.key} className="flex items-center justify-between gap-3 border-b border-line/60 py-2 last:border-0 sm:[&:nth-last-child(2)]:border-0">
                       <span className="min-w-0 text-sm text-ink-soft">{c.label}{c.kind !== 'activity' && <Badge tone="slate" className="ml-1.5">open now</Badge>}</span>
-                      {onShow && c.kind === 'activity' && c.value > 0
+                      {onShow && c.value > 0 && (c.kind === 'activity' || queueKeys.has(c.key))
                         ? <button type="button" className="rounded-md px-1.5 font-display text-lg font-semibold tabular-nums text-heading hover:bg-brand-50 hover:text-rust dark:hover:bg-brand-500/10" title="See the work behind this figure" onClick={() => onShow(c.key, c.label)}>{c.value}</button>
                         : <span className={cn('px-1.5 font-display text-lg font-semibold tabular-nums', c.value ? 'text-heading' : 'text-ink-mute')}>{c.value}</span>}
                     </li>

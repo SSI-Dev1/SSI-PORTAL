@@ -6,6 +6,7 @@ import { buildReportView } from '../lib/dailyReport';
 import { downloadReportPdf } from '../lib/reportPdf';
 import type { PendingWork } from '../lib/agencies';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   Download,
   FileText,
   Inbox,
+  ExternalLink,
   MapPin,
   MapPinOff,
   Printer,
@@ -23,7 +25,7 @@ import {
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, Modal, Select, Tabs, Textarea, TimePicker } from './ui';
 import { useConfirm, useToast } from './feedback';
 import { useHR, useHRLookup } from '../store/hr';
-import { useStore } from '../store/store';
+import { useScoped, useStore } from '../store/store';
 import { supabase } from '../auth/auth';
 import { cn, formatDateTime, type Tone } from '../lib/utils';
 import {
@@ -199,6 +201,7 @@ const PENDING_HELP: Record<string, string> = {
 interface FigureRow {
   activity_id?: number; occurred_at?: string; what?: string; why?: string | null; source?: string; student_id: string | null; student: string | null; student_no: number | null;
   application: string | null; from_value?: string | null; to_value?: string | null; note?: string | null; quantity?: number; voided?: boolean; state?: string; why_q?: string;
+  record_id?: string; record_kind?: string | null; record_name?: string | null; link?: string | null;
 }
 
 /** The work behind one report figure (0084): when, what, why it counts, which student and application, before → after,
@@ -209,6 +212,8 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
 }) {
   const { call } = useHR();
   const { db } = useStore();
+  const scoped = useScoped();
+  const navigate = useNavigate();
   const [voiding, setVoiding] = useState<{ id: string; reason: string } | null>(null);
   const [rows, setRows] = useState<FigureRow[] | null>(null);
   const [rev, setRev] = useState(0);
@@ -234,6 +239,10 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
     const st = db.students.find((x) => x.id === id);
     return st ? `${st.firstName} ${st.lastName}` : null;
   };
+  // Where a row opens (0085): the record the work was on. Team queue rows open the student or application.
+  const linkOf = (r: FigureRow): string | null => r.link
+    ?? (queue && r.record_id?.startsWith('a:') ? `applications?open=${r.record_id.slice(2)}` : queue && r.student_id ? `students/${r.student_id}#applications` : null);
+  const open_ = (r: FigureRow) => { const l = linkOf(r); if (l) { onClose(); navigate(`${scoped.base}/${l}`); } };
   const who = (r: FigureRow) => r.student ? `${r.student}${r.student_no ? ` · STU${String(r.student_no).padStart(6, '0')}` : ''}` : null;
   return (
     <Modal open={open} onClose={onClose} size="lg" title={label}
@@ -261,7 +270,9 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
         <ul className="divide-y divide-line">
           {rows.map((r, i) => (
             <li key={r.activity_id ?? `${r.student_id}-${i}`} className={cn('flex flex-wrap items-start justify-between gap-3 py-3 text-sm', r.voided && 'opacity-50')}>
-              <div className="min-w-0 flex-1">
+              <div className={cn('min-w-0 flex-1', linkOf(r) && '-mx-2 cursor-pointer rounded-lg px-2 hover:bg-canvas')} role={linkOf(r) ? 'link' : undefined}
+                tabIndex={linkOf(r) ? 0 : undefined} onClick={() => open_(r)} onKeyDown={(e) => { if (e.key === 'Enter') open_(r); }}
+                title={linkOf(r) ? 'Open this record' : undefined}>
                 <div className="flex flex-wrap items-center gap-2">
                   {queue ? <span className="font-semibold text-heading">{who(r) ?? 'Student'}</span>
                     : <span className="font-semibold text-heading">{r.what}{(r.quantity ?? 1) > 1 && <span className="text-ink-soft"> × {r.quantity}</span>}</span>}
@@ -269,7 +280,15 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
                   {queue && r.state && <Badge tone="slate">{r.state}</Badge>}
                   {r.voided && <Badge tone="slate">Removed</Badge>}
                 </div>
-                {!queue && who(r) && <div className="mt-0.5 text-[13px] text-heading">{who(r)}</div>}
+                {!queue && (r.record_name || who(r)) && (
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[13px] text-heading">
+                    {r.record_kind && r.record_kind !== 'Student' && <span className="text-xs text-ink-mute">{r.record_kind}:</span>}
+                    <span className={cn(linkOf(r) && 'font-medium text-rust')}>{r.record_kind === 'Student' || r.record_kind === 'Application' ? (who(r) ?? r.record_name) : r.record_name ?? who(r)}</span>
+                    {r.record_kind && r.record_kind !== 'Student' && r.record_kind !== 'Application' && who(r) && <span className="text-xs text-ink-soft">· {who(r)}</span>}
+                    {linkOf(r) && <ExternalLink className="h-3 w-3 text-ink-mute" aria-hidden />}
+                  </div>
+                )}
+                {queue && linkOf(r) && <div className="text-xs font-medium text-rust">Open →</div>}
                 {r.application && <div className="text-xs text-ink-soft">{r.application}</div>}
                 {(r.from_value || r.to_value) && <div className="mt-0.5 text-xs text-ink-soft">Changed: <span className="line-through decoration-ink-mute/40">{r.from_value ?? '—'}</span> → <b className="text-heading">{r.to_value ?? '—'}</b></div>}
                 {(r.why || r.why_q) && <div className="mt-0.5 text-xs text-ink-mute">Why it counts: {r.why ?? r.why_q}</div>}

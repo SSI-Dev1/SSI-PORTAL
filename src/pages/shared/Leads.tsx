@@ -3,8 +3,8 @@
 // Converted / Closed) and from No response; each lead is in exactly one queue. The profile has the six
 // Log Activity actions, No Response, Move to Student List and Move to Application. Every change is a
 // server function (permissions, history, report credit); lists update through realtime.
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRightLeft, ListChecks, Trash2, CalendarPlus, CheckCircle2, FilePlus2, MoreHorizontal, Pencil, PhoneCall, PhoneMissed, Plus, StickyNote, UserCheck, UserPlus, UserX, VolumeX } from 'lucide-react';
 import { Alert, Badge, Button, Card, DatePicker, EmptyState, Field, FilterSelect, Input, Menu, Modal, PageHeader, Pagination, SearchInput, Segmented, Select, Table, Tabs, Textarea, TimePicker, usePaged } from '../../components/ui';
 import { useToast } from '../../components/feedback';
@@ -45,7 +45,13 @@ export default function Leads() {
   const [contact, setContact] = useState('');
   const [emp, setEmp] = useState('');
   const [modal, setModal] = useState<null | { kind: 'add' } | { kind: 'edit'; l: Lead }>(null);
-  const [profileId, setProfileId] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  // ?p=<lead id> opens that lead's profile (links from the Daily Work Report).
+  const [profileId, setProfileId] = useState<string | null>(params.get('p'));
+  useEffect(() => {
+    const id = params.get('p');
+    if (id) { setProfileId(id); setParams((x) => { const n = new URLSearchParams(x); n.delete('p'); return n; }, { replace: true }); }
+  }, [params, setParams]);
   const canAdd = session?.userRole === 'super_admin' || !!session?.permissions.includes('leads');
   const partnerName = (id: string) => db.partners.find((p) => p.id === id)?.name;
   const staffName = (id: string | null | undefined) => (id ? db.staff.find((s) => s.id === id)?.fullName ?? (id === session?.userId ? session?.name : 'Employee') : '—');

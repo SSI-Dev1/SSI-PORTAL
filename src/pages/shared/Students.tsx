@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Download, Eye, FilePlus2, FileSpreadsheet, FileText, History, ListChecks, MoreHorizontal, PauseCircle, Pencil, Plus, Trash2, UserPlus, Users, XCircle,
+  X,
 } from 'lucide-react';
 import { Alert, Avatar, Button, Card, EmptyState, Menu, PageHeader, Pagination, SearchInput, Table } from '../../components/ui';
 import { useConfirm, useToast } from '../../components/feedback';
@@ -17,9 +18,8 @@ import { exportCsv } from '../../components/hr';
 import { BreakdownCard, StatCard, TrackingBadge } from '../../components/RecordsUI';
 import {
   TRACKING_LABELS, fetchAllRecords, priorityLabel, studentNo, trackingLabel, useAppliedFilters, useFilterOptions, useStudentDashboard,
-  type RecordFilters, type StudentRow,
+  type StudentRow,
 } from '../../lib/appRecords';
-import { BreakdownList } from '../../components/BreakdownList';
 import { RecordFilterPanel } from '../../components/RecordFilterPanel';
 
 export const studentTone: Record<StudentStatus, Tone> = { Lead: 'blue', Active: 'green', Enrolled: 'navy', 'On Hold': 'amber' };
@@ -38,20 +38,27 @@ export default function Students() {
   const staff = session?.role !== 'client';
   const fl = useAppliedFilters({ partner: params.get('partner') ?? '' });
   const { opts } = useFilterOptions();
-  const dash = useStudentDashboard(fl.applied, fl.page, PER_PAGE);
+  // Quick link from a status figure (0083 filters): narrows the Students list below; the cards keep the page filters.
+  const [pick, setPick] = useState<{ k: 'offer' | 'current' | 'fee' | 'visa'; v: string; label: string } | null>(null);
+  const listFilters = pick ? { ...fl.applied, [pick.k]: pick.v } : fl.applied;
+  const stats = useStudentDashboard(fl.applied, pick ? 1 : fl.page, PER_PAGE);
+  const dash = useStudentDashboard(listFilters, fl.page, PER_PAGE);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Student | undefined>();
   const [appFor, setAppFor] = useState<string | undefined>();
   const [importing, setImporting] = useState(false);
   const [taskFor, setTaskFor] = useState<StudentRow | null>(null);
   const [exporting, setExporting] = useState(false);
-  // Breakdown drill-down: the applications behind one figure, with the page filters.
-  const [drillOf, setDrillOf] = useState<{ title: string; filters: RecordFilters } | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const labels: Record<string, Record<string, string>> = {
     offer: { received: 'Total Offers Received', ...TRACKING_LABELS.offer }, current: TRACKING_LABELS.current, fee: TRACKING_LABELS.fee, visa: TRACKING_LABELS.visa,
   };
-  const drill = (k: 'offer' | 'current' | 'fee' | 'visa', v: string, card: string) =>
-    setDrillOf({ title: `${card} · ${labels[k][v] ?? v}`, filters: { ...fl.applied, [k]: v } });
+  const drill = (k: 'offer' | 'current' | 'fee' | 'visa', v: string, card: string) => {
+    const same = pick?.k === k && pick.v === v;
+    setPick(same ? null : { k, v, label: `${card}: ${labels[k][v] ?? v}` });
+    fl.setPage(1);
+    if (!same) window.setTimeout(() => listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  };
 
   useEffect(() => {
     if (params.get('new') === '1') {
@@ -63,7 +70,8 @@ export default function Students() {
   }, [params, setParams]);
 
   const d = dash.data;
-  const st = d?.stats;
+  const sd = stats.data;
+  const st = sd?.stats;
   const base = st?.applications ?? 0;
   const pages = Math.max(1, Math.ceil((d?.total_students ?? 0) / PER_PAGE));
   const agentName = (r: { partner_internal: boolean; partner_name: string | null }) => (r.partner_internal ? 'Direct' : r.partner_name ?? '—');
@@ -79,12 +87,12 @@ export default function Students() {
       confirmLabel: 'Delete student',
       danger: true,
     });
-    if (ok && (await actions.removeStudent(s.id))) { toast.success('Student deleted', name); void dash.reload(); }
+    if (ok && (await actions.removeStudent(s.id))) { toast.success('Student deleted', name); void dash.reload(); void stats.reload(); }
   };
 
   const doExport = async () => {
     setExporting(true);
-    const r = await fetchAllRecords('student_dashboard', fl.applied);
+    const r = await fetchAllRecords('student_dashboard', listFilters);
     setExporting(false);
     if (!r.ok) return toast.error('Export failed', r.error);
     if (!r.data.rows.length) return toast.info('Nothing to export', 'No students match the current filters.');
@@ -112,10 +120,10 @@ export default function Students() {
       <RecordFilterPanel fl={fl} opts={opts}
         agents={staff ? [{ value: 'direct', label: 'Direct' }, ...scoped.partners.filter((p) => !p.internal).map((p) => ({ value: p.id, label: p.name }))] : null} />
 
-      {dash.error && <Alert tone="error" className="mb-4">{dash.error}</Alert>}
+      {(stats.error || dash.error) && <Alert tone="error" className="mb-4">{stats.error || dash.error}</Alert>}
 
       <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatCard icon={Users} tone="teal" value={d ? d.total_students : null} label="Total Students" hint="Unique students — one per student, however many applications" />
+        <StatCard icon={Users} tone="teal" value={sd ? sd.total_students : null} label="Total Students" hint="Unique students — one per student, however many applications" />
         <StatCard icon={FileText} tone="green" value={st ? st.submitted : null} label="Applications Submitted" active={fl.applied.submitted === 'yes'}
           onClick={() => fl.quick('submitted', fl.applied.submitted === 'yes' ? '' : 'yes')} hint="Applications sent to the university, including any later put on hold or dropped" />
         <StatCard icon={PauseCircle} tone="amber" value={st ? st.on_hold : null} label="Applications On Hold" active={fl.applied.status === 'on_hold'}
@@ -126,25 +134,25 @@ export default function Students() {
 
 
       <div className="mb-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <BreakdownCard title="Offer Status" base={base} onPick={(k) => drill('offer', k, 'Offer Status')} items={[
+        <BreakdownCard title="Offer Status" base={base} onPick={(k) => drill('offer', k, 'Offer Status')} active={pick?.k === 'offer' ? pick.v : undefined} items={[
           { key: 'received', label: 'Total Offers Received', value: st?.offer.received ?? 0, color: 'blue' },
           { key: 'unconditional', label: 'Unconditional Offer', value: st?.offer.unconditional ?? 0, color: 'green' },
           { key: 'conditional', label: 'Conditional Offer', value: st?.offer.conditional ?? 0, color: 'orange' },
           { key: 'waiting', label: 'Offer Waiting', value: st?.offer.waiting ?? 0, color: 'violet' },
           { key: 'rejected', label: 'Offer Rejected / Ineligible', value: st?.offer.rejected ?? 0, color: 'red' },
         ]} />
-        <BreakdownCard title="Current Status" base={base} onPick={(k) => drill('current', k, 'Current Status')} items={[
+        <BreakdownCard title="Current Status" base={base} onPick={(k) => drill('current', k, 'Current Status')} active={pick?.k === 'current' ? pick.v : undefined} items={[
           { key: 'will_proceed', label: 'Offer Received & Will Proceed', value: st?.current.will_proceed ?? 0, color: 'blue' },
           { key: 'offer_waiting', label: 'Offer Waiting', value: st?.current.offer_waiting ?? 0, color: 'green' },
           { key: 'deferred_with_offer', label: 'Deferred With Offer', value: st?.current.deferred_with_offer ?? 0, color: 'orange' },
           { key: 'deferred_without_offer', label: 'Deferred Without Offer', value: st?.current.deferred_without_offer ?? 0, color: 'violet' },
           { key: 'on_hold_with_offer', label: 'On Hold With Offer', value: st?.current.on_hold_with_offer ?? 0, color: 'teal' },
         ]} />
-        <BreakdownCard title="Fee Payment Status" base={base} onPick={(k) => drill('fee', k, 'Fee Payment Status')} items={[
+        <BreakdownCard title="Fee Payment Status" base={base} onPick={(k) => drill('fee', k, 'Fee Payment Status')} active={pick?.k === 'fee' ? pick.v : undefined} items={[
           { key: 'initial_paid', label: 'Deposit Paid', value: st?.fee.initial_paid ?? 0, color: 'blue' },
           { key: 'full_paid', label: 'Full Fee Paid', value: st?.fee.full_paid ?? 0, color: 'green' },
-        ]} footnote={base ? `Bars show the share of the ${base.toLocaleString()} applications in view. Click a figure to see the applications.` : undefined} />
-        <BreakdownCard title="Visa Status" base={base} onPick={(k) => drill('visa', k, 'Visa Status')} items={[
+        ]} footnote={base ? `Bars show the share of the ${base.toLocaleString()} applications in view. Click a figure to filter the Students list below.` : undefined} />
+        <BreakdownCard title="Visa Status" base={base} onPick={(k) => drill('visa', k, 'Visa Status')} active={pick?.k === 'visa' ? pick.v : undefined} items={[
           ...(['cas_waiting', 'acceptance_waiting', 'cas_processing', 'cas_received'] as const)
             .filter((k) => (st?.visa as Record<string, number> | undefined)?.[k])
             .map((k) => ({ key: k, label: TRACKING_LABELS.visa[k], value: (st?.visa as Record<string, number>)[k], color: 'teal' as const })),
@@ -156,11 +164,15 @@ export default function Students() {
         ]} />
       </div>
 
+      <div ref={listRef} className="scroll-mt-20" />
       <Card>
         <div className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
           <h2 className="flex items-center gap-2 font-display text-base font-semibold text-heading">
             <Users className="h-4 w-4 text-rust" /> Students {d && <span className="text-ink-mute">({d.total_students.toLocaleString()})</span>}
           </h2>
+          {pick && <button type="button" onClick={() => { setPick(null); fl.setPage(1); }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-brand-300 bg-brand-50/50 px-3 py-1 text-xs font-semibold text-rust hover:bg-brand-50 dark:bg-brand-500/10">
+            {pick.label} <X className="h-3.5 w-3.5" aria-label="Clear" /></button>}
           <div className="flex flex-1 flex-col gap-2 sm:flex-row lg:justify-end">
             <SearchInput value={fl.search} onChange={fl.setSearch} placeholder="Search by name, email, phone, passport or student ID…" className="lg:w-96" />
             <Button variant="secondary" icon={Download} loading={exporting} onClick={() => void doExport()}>Export</Button>
@@ -225,7 +237,6 @@ export default function Students() {
         <p className="mt-2 text-xs text-ink-mute">Showing students with a “{priorityLabel(opts, fl.applied.priority === 'none' ? null : fl.applied.priority)}” application.</p>
       )}
 
-      <BreakdownList title={drillOf?.title ?? null} filters={drillOf?.filters ?? {}} base={scoped.base} onClose={() => setDrillOf(null)} />
       {importing && <StudentImportDialog onClose={() => setImporting(false)} />}
       <StudentForm open={formOpen} onClose={() => setFormOpen(false)} student={editing} onSaved={(id) => { void dash.reload(); if (!editing) navigate(`${scoped.base}/students/${id}`); }} />
       <ApplicationForm open={!!appFor} onClose={() => setAppFor(undefined)} studentId={appFor} onSaved={() => navigate(`${scoped.base}/applications`)} />

@@ -4,7 +4,7 @@ import {
   Download, Eye, FilePlus2, FileSpreadsheet, FileText, Filter, History, ListChecks, MoreHorizontal, PauseCircle, Pencil, Plus, RotateCcw,
   Trash2, UserPlus, Users, XCircle,
 } from 'lucide-react';
-import { Alert, Avatar, Button, Card, DateRangePicker, EmptyState, Menu, PageHeader, Pagination, SearchInput, SelectMenu, Table, Tabs } from '../../components/ui';
+import { Alert, Avatar, Button, Card, DateRangePicker, EmptyState, Menu, PageHeader, Pagination, SearchInput, SelectMenu, Table } from '../../components/ui';
 import { useConfirm, useToast } from '../../components/feedback';
 import { StudentForm } from '../../components/forms/StudentForm';
 import { ApplicationForm } from '../../components/forms/ApplicationForm';
@@ -38,12 +38,6 @@ export default function Students() {
   const fl = useAppliedFilters({ partner: params.get('partner') ?? '' });
   const { opts } = useFilterOptions();
   const dash = useStudentDashboard(fl.applied, fl.page, PER_PAGE);
-  // Tab counts: the same filters with Priority 1 / any / Other (one row each; the server counts students).
-  const p1 = useStudentDashboard({ ...fl.applied, priority: 'priority_1' }, 1, 1);
-  const all = useStudentDashboard({ ...fl.applied, priority: '' }, 1, 1);
-  const oth = useStudentDashboard({ ...fl.applied, priority: 'other' }, 1, 1);
-  const tabCounts = { p1: p1.data?.total_students, total: all.data?.total_students, other: oth.data?.total_students };
-  const tab = fl.applied.priority === 'priority_1' ? 'priority_1' : fl.applied.priority === 'other' ? 'other' : 'total';
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Student | undefined>();
   const [appFor, setAppFor] = useState<string | undefined>();
@@ -105,11 +99,6 @@ export default function Students() {
           )}
         </>}
       />
-
-      {/* Students: Priority 1 | Total | Other — student counts with every other filter applied. */}
-      <Tabs className="mb-4" value={tab} onChange={(v) => fl.quick('priority', v === 'total' ? '' : v)}
-        tabs={[{ value: 'priority_1', label: 'Students · Priority 1', count: tabCounts.p1 }, { value: 'total', label: 'Total', count: tabCounts.total },
-               { value: 'other', label: 'Other', count: tabCounts.other }]} />
 
       {/* Filters (student sheet columns): chosen values apply with "Apply Filters"; search applies as you type. */}
       <Card className="mb-5 p-4">

@@ -29,8 +29,10 @@ const TONES: Record<string, string> = {
   teal: 'from-teal-500/15 to-teal-500/5 text-teal-600 dark:text-teal-300',
 };
 
-export function StatCard({ icon: Icon, value, label, tone, active, onClick, hint }: {
+export function StatCard({ icon: Icon, value, label, tone, active, onClick, hint, sub }: {
   icon: LucideIcon; value: number | null; label: string; tone: keyof typeof TONES; active?: boolean; onClick?: () => void; hint?: string;
+  /** A second figure under the label (e.g. unique students behind the applications). */
+  sub?: string | null;
 }) {
   const Tag = onClick ? 'button' : 'div';
   return (
@@ -41,6 +43,7 @@ export function StatCard({ icon: Icon, value, label, tone, active, onClick, hint
       <span className="min-w-0 flex-1">
         <span className="block font-display text-2xl font-semibold leading-tight text-heading tabular-nums">{value === null ? '—' : value.toLocaleString()}</span>
         <span className="block text-xs font-medium leading-tight text-ink-soft">{label}</span>
+        {sub && <span className="mt-0.5 block text-[11px] leading-tight text-ink-mute">{sub}</span>}
       </span>
       {onClick && <ArrowRight className="hidden h-4 w-4 shrink-0 opacity-60 transition group-hover:translate-x-0.5 sm:block" />}
     </Tag>

@@ -133,7 +133,10 @@ export default function Students() {
             options={[...Object.entries(TRACKING_LABELS.current).map(([value, label]) => ({ value, label })), { value: 'none', label: 'Not recorded' }]} />
           <MultiFilter label="Paid status" value={fl.draft.fee} onChange={(v) => fl.set('fee', v)}
             options={[...Object.entries(TRACKING_LABELS.fee).map(([value, label]) => ({ value, label })), { value: 'none', label: 'Not recorded' }]} />
-          <div className="col-span-2 flex items-center gap-2 lg:col-span-3 lg:justify-end">
+          <SelectMenu size="sm" aria-label="Deferred" value={fl.draft.deferred ?? ''} onChange={(v) => fl.set('deferred', v)} clearable placeholder="Deferred: All"
+            options={[{ value: 'yes', label: 'Deferred' }, { value: 'no', label: 'Not deferred' }]} className="min-w-[9.5rem]"
+            triggerClassName={fl.draft.deferred ? 'border-brand-300 bg-brand-50/50 font-medium text-rust dark:bg-brand-50/50' : 'font-medium'} />
+          <div className="col-span-2 flex items-center gap-2 lg:col-span-2 lg:justify-end">
             <Button icon={Filter} onClick={fl.apply} variant={fl.dirty ? 'primary' : 'secondary'}>Apply Filters</Button>
             <Button variant="ghost" icon={RotateCcw} onClick={fl.reset}>Reset</Button>
           </div>

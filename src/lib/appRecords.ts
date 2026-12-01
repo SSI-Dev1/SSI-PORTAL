@@ -37,6 +37,18 @@ export interface AppRecord {
   submitted: boolean;
   stage: 'submitted' | 'pending' | 'on_hold' | 'dropped';
   assigned_to: string | null;
+  /** 0081 */
+  aggregator?: string | null;
+  offer_on?: string | null;
+  submitted_on?: string | null;
+  received_on?: string | null;
+  student_intake?: string | null;
+  /** 0082 guided workflow */
+  deferred?: boolean;
+  follow_up_on?: string | null;
+  refund_status?: 'completed' | 'pending' | null;
+  submitted_answer?: string | null;
+  pending_documents?: string | null;
 }
 
 /** Conversation / activity id of an application (0076): the CRM application id, or 'p:<imported application id>'. */
@@ -119,6 +131,8 @@ export interface RecordFilters {
   sub_to?: string;
   offer_from?: string;
   offer_to?: string;
+  /** 0082: 'yes' = deferred applications only */
+  deferred?: string;
   search?: string;
   /** One student's applications (student details page). */
   student?: string;
@@ -138,8 +152,12 @@ export const TRACKING_LABELS: Record<TrackingKind, Record<string, string>> = {
     will_proceed: 'Offer Received & Will Proceed', offer_waiting: 'Offer Waiting', deferred_with_offer: 'Deferred With Offer',
     deferred_without_offer: 'Deferred Without Offer', on_hold_with_offer: 'On Hold With Offer', on_hold_without_offer: 'On Hold Without Offer',
     dropped_with_offer: 'Dropped With Offer', dropped_without_offer: 'Dropped Without Offer', rejected: 'Offer Rejected / Ineligible',
+    // 0082: the visa stages and refund become the current status
+    cas_waiting: 'CAS Waiting', acceptance_waiting: 'Acceptance Waiting', cas_processing: 'CAS Processing', cas_received: 'CAS Received',
+    visa_processing: 'Visa Processing', visa_submitted: 'Visa Submitted', visa_received: 'Visa Received', visa_rejected: 'Visa Rejected',
+    visa_resubmission: 'Visa Resubmission', refund_completed: 'Refund Completed',
   },
-  fee: { not_paid: 'Not Paid', initial_paid: 'Initial Fee Paid', full_paid: 'Full Fee Paid' },
+  fee: { not_paid: 'Not Paid', initial_paid: 'Deposit Paid', full_paid: 'Full Fee Paid' },
   // 0077: CAS stages first (Applications Portal specification), then the existing visa outcomes (unchanged).
   visa: { cas_waiting: 'CAS Waiting', acceptance_waiting: 'Acceptance Waiting', cas_processing: 'CAS Processing', cas_received: 'CAS Received',
           processing: 'Visa Processing', submitted: 'Visa Submitted', received: 'Visa Received', rejected: 'Visa Rejection', resubmission: 'Visa Resubmission' },
@@ -150,6 +168,8 @@ export const TRACKING_TONE: Record<TrackingKind, Record<string, Tone>> = {
   current: {
     will_proceed: 'green', offer_waiting: 'blue', deferred_with_offer: 'amber', deferred_without_offer: 'amber', on_hold_with_offer: 'navy',
     on_hold_without_offer: 'navy', dropped_with_offer: 'red', dropped_without_offer: 'red', rejected: 'red',
+    cas_waiting: 'slate', acceptance_waiting: 'slate', cas_processing: 'blue', cas_received: 'teal', visa_processing: 'blue', visa_submitted: 'navy',
+    visa_received: 'green', visa_rejected: 'red', visa_resubmission: 'amber', refund_completed: 'slate',
   },
   fee: { not_paid: 'slate', initial_paid: 'amber', full_paid: 'green' },
   visa: { cas_waiting: 'slate', acceptance_waiting: 'slate', cas_processing: 'blue', cas_received: 'teal', processing: 'blue', submitted: 'navy', received: 'green', rejected: 'red', resubmission: 'amber' },

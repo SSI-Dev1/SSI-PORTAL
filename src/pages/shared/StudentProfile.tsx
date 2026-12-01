@@ -237,6 +237,7 @@ export default function StudentProfile() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-semibold text-heading">{r.university ?? '—'}</span>
                       <TrackingBadge kind="stage" code={r.stage} />
+                      {r.deferred && <Badge tone="violet">Deferred</Badge>}
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-1"><TrackingBadge kind="offer" code={r.offer} /><TrackingBadge kind="visa" code={r.visa} /></div>
                   </button>

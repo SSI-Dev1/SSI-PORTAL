@@ -146,7 +146,9 @@ export default function Applications() {
           {dash.error && <Alert tone="error" className="mb-4">{dash.error}</Alert>}
 
           <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-            <StatCard icon={FileText} tone="blue" value={d ? d.total : null} label="Total Applications" active={!fl.applied.status} onClick={() => fl.quick('status', '')} />
+            <StatCard icon={FileText} tone="blue" value={d ? d.total : null} label="Total Applications" active={!fl.applied.status} onClick={() => fl.quick('status', '')}
+              sub={d ? `${d.students.toLocaleString()} unique student${d.students === 1 ? '' : 's'}` : null}
+              hint="Every application counts once; a student with several applications is one student" />
             <StatCard icon={CheckCircle2} tone="green" value={d ? d.submitted : null} label="Submitted" active={fl.applied.status === 'submitted'} onClick={() => quickStage('submitted')}
               hint="Sent to the university; the Submitted filter lists those still active" />
             <StatCard icon={Clock} tone="amber" value={d ? d.pending : null} label="Pending" active={fl.applied.status === 'pending'} onClick={() => quickStage('pending')} />
@@ -159,7 +161,7 @@ export default function Applications() {
           <Card>
             <div className="flex items-center gap-3 p-4">
               <h2 className="flex items-center gap-2 font-display text-base font-semibold text-heading">
-                <FileStack className="h-4 w-4 text-rust" /> Applications List {d && <span className="text-ink-mute">({d.total.toLocaleString()})</span>}
+                <FileStack className="h-4 w-4 text-rust" /> Applications List {d && <span className="text-ink-mute">({d.total.toLocaleString()} application{d.total === 1 ? '' : 's'} · {d.students.toLocaleString()} student{d.students === 1 ? '' : 's'})</span>}
               </h2>
               <Button className="ml-auto" variant="secondary" icon={Download} loading={exporting} onClick={() => void doExport()}>Export</Button>
             </div>

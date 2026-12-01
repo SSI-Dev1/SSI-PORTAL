@@ -196,25 +196,51 @@ const PENDING_HELP: Record<string, string> = {
   linkedin_followups: 'Your LinkedIn prospects with a follow-up due on or before this day.',
 };
 
-/** The activities (or assigned applications) behind one report figure, with corrections. */
-export function MetricActivitiesModal({ open, onClose, label, metric, employeeId, canVoid }: {
+interface FigureRow {
+  activity_id?: number; occurred_at?: string; what?: string; why?: string | null; source?: string; student_id: string | null; student: string | null; student_no: number | null;
+  application: string | null; from_value?: string | null; to_value?: string | null; note?: string | null; quantity?: number; voided?: boolean; state?: string; why_q?: string;
+}
+
+/** The work behind one report figure (0084): when, what, why it counts, which student and application, before → after,
+ *  with corrections. Team figures list the applications behind them. */
+export function MetricActivitiesModal({ open, onClose, label, metric, employeeId, canVoid, template, date, fieldKey }: {
   open: boolean; onClose: () => void; label: string; metric?: MetricValue; employeeId?: string; canVoid?: boolean;
+  template?: string; date?: string; fieldKey?: string;
 }) {
-  const { data, call } = useHR();
+  const { call } = useHR();
   const { db } = useStore();
   const [voiding, setVoiding] = useState<{ id: string; reason: string } | null>(null);
-  const ids = new Set((metric?.activity_ids ?? []).map(String));
-  const rows = data.activities.filter((a) => ids.has(a.id));
+  const [rows, setRows] = useState<FigureRow[] | null>(null);
+  const [rev, setRev] = useState(0);
+  const ids = (metric?.activity_ids ?? []).map(Number);
+  const idKey = ids.join(',');
+  const queue = metric?.kind === 'pending' && !!template && !!date && !!fieldKey;
+  useEffect(() => {
+    if (!open || !supabase) { setRows(null); return; }
+    let alive = true;
+    setRows(null);
+    const req = queue
+      ? supabase.rpc('report_queue_details', { p_template: template, p_date: date, p_field: fieldKey })
+      : metric?.kind === 'workload' ? null : supabase.rpc('report_activity_details', { p_ids: idKey ? idKey.split(',').map(Number) : [] });
+    if (!req) { setRows([]); return; }
+    void req.then(({ data }) => {
+      if (!alive) return;
+      setRows(((data ?? []) as (FigureRow & { why: string | null })[]).map((r) => (queue ? { ...r, why_q: r.why ?? undefined, why: null } : r)));
+    });
+    return () => { alive = false; };
+  }, [open, queue, template, date, fieldKey, idKey, metric?.kind, rev]);
   const apps = (metric?.application_ids ?? []).map((id) => db.applications.find((a) => a.id === id)).filter(Boolean);
-  const typeLabel = (t: string) => data.activityTypes.find((x) => x.id === t)?.label ?? t;
   const student = (id: string | null) => {
     const st = db.students.find((x) => x.id === id);
     return st ? `${st.firstName} ${st.lastName}` : null;
   };
+  const who = (r: FigureRow) => r.student ? `${r.student}${r.student_no ? ` · STU${String(r.student_no).padStart(6, '0')}` : ''}` : null;
   return (
     <Modal open={open} onClose={onClose} size="lg" title={label}
-      subtitle={metric?.kind === 'workload' ? 'Current workload — applications assigned to you right now' : metric?.kind === 'pending' ? 'Open right now — this figure goes down as items are resolved' : `${metric?.value ?? 0} from the work recorded for this day`}>
-      {metric?.kind === 'pending' ? (
+      subtitle={metric?.kind === 'workload' ? 'Current workload — applications assigned to you right now'
+        : metric?.kind === 'pending' ? (queue ? 'Open right now — the applications behind this figure' : 'Open right now — this figure goes down as items are resolved')
+        : `${metric?.value ?? 0} from the work recorded for this day — each line shows the record and the change that counted`}>
+      {metric?.kind === 'pending' && !queue ? (
         <p className="text-sm text-ink-soft">{PENDING_HELP[metric.pending ?? ''] ?? 'Open items.'} <b className="text-heading">{metric.value}</b> open now. They are listed in your task queue on the Dashboard and in the Agency List.</p>
       ) : metric?.kind === 'workload' ? (
         apps.length === 0 ? <EmptyState icon={Inbox} title="Nothing in this stage" /> : (
@@ -227,24 +253,30 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
             ))}
           </ul>
         )
+      ) : rows === null ? (
+        <div className="space-y-2" aria-busy="true">{Array.from({ length: 3 }, (_, i) => <div key={i} className="h-14 animate-pulse rounded-xl bg-canvas" />)}</div>
       ) : rows.length === 0 ? (
-        <EmptyState icon={Inbox} title="No recorded work yet" description="CRM actions you take and work you log appear here automatically." />
+        <EmptyState icon={Inbox} title={queue ? 'Nothing open' : 'No recorded work yet'} description={queue ? undefined : 'CRM actions you take and work you log appear here automatically.'} />
       ) : (
         <ul className="divide-y divide-line">
-          {rows.map((a) => (
-            <li key={a.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm">
-              <div className="min-w-0">
-                <div className="font-semibold text-heading">{typeLabel(a.activityType)}{a.quantity > 1 && <span className="text-ink-soft"> × {a.quantity}</span>}</div>
-                <div className="text-xs text-ink-soft">
-                  {companyTime(a.occurredAt)} · {a.source === 'crm' ? 'Recorded from the CRM' : 'Logged'}
-                  {a.fromStatus && a.toStatus && ` · ${a.fromStatus} → ${a.toStatus}`}
-                  {a.applicationId && ` · ${db.applications.find((x) => x.id === a.applicationId)?.ref ?? 'application'}`}
-                  {student(a.studentId) && ` · ${student(a.studentId)}`}
+          {rows.map((r, i) => (
+            <li key={r.activity_id ?? `${r.student_id}-${i}`} className={cn('flex flex-wrap items-start justify-between gap-3 py-3 text-sm', r.voided && 'opacity-50')}>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {queue ? <span className="font-semibold text-heading">{who(r) ?? 'Student'}</span>
+                    : <span className="font-semibold text-heading">{r.what}{(r.quantity ?? 1) > 1 && <span className="text-ink-soft"> × {r.quantity}</span>}</span>}
+                  {r.occurred_at && <span className="text-xs text-ink-mute">{companyTime(r.occurred_at)} · {r.source === 'crm' ? 'Recorded from the CRM' : 'Logged'}</span>}
+                  {queue && r.state && <Badge tone="slate">{r.state}</Badge>}
+                  {r.voided && <Badge tone="slate">Removed</Badge>}
                 </div>
-                {a.note && <div className="mt-0.5 text-xs text-ink-mute">{a.note}</div>}
+                {!queue && who(r) && <div className="mt-0.5 text-[13px] text-heading">{who(r)}</div>}
+                {r.application && <div className="text-xs text-ink-soft">{r.application}</div>}
+                {(r.from_value || r.to_value) && <div className="mt-0.5 text-xs text-ink-soft">Changed: <span className="line-through decoration-ink-mute/40">{r.from_value ?? '—'}</span> → <b className="text-heading">{r.to_value ?? '—'}</b></div>}
+                {(r.why || r.why_q) && <div className="mt-0.5 text-xs text-ink-mute">Why it counts: {r.why ?? r.why_q}</div>}
+                {r.note && <div className="mt-0.5 text-xs text-ink-mute">“{r.note}”</div>}
               </div>
-              {canVoid && (a.source === 'logged' || employeeId !== undefined) && (
-                <Button size="sm" variant="secondary" onClick={() => setVoiding({ id: a.id, reason: '' })}>Correct</Button>
+              {!queue && canVoid && r.activity_id && !r.voided && (r.source === 'logged' || employeeId !== undefined) && (
+                <Button size="sm" variant="secondary" onClick={() => setVoiding({ id: String(r.activity_id), reason: '' })}>Correct</Button>
               )}
             </li>
           ))}
@@ -255,7 +287,7 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
           <Button disabled={(voiding?.reason.trim().length ?? 0) < 3} onClick={async () => {
             if (!voiding) return;
             const r = await call('void_work_activity', { p_id: Number(voiding.id), p_reason: voiding.reason }, { refresh: ['activities'], success: 'Activity corrected' });
-            if (r.ok) setVoiding(null);
+            if (r.ok) { setVoiding(null); setRev((n) => n + 1); }
           }}>Remove from report</Button></>}>
         <Field label="Reason" required><Input value={voiding?.reason ?? ''} onChange={(e) => setVoiding((v) => (v ? { ...v, reason: e.target.value } : v))} placeholder="e.g. Logged twice by mistake" /></Field>
       </Modal>

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, ClipboardList, ExternalLink, History, ListChecks, MessageSquare, type LucideIcon } from 'lucide-react';
 import { Badge, Button, Card, Field, Modal, SelectMenu, Textarea, type SelectOption } from './ui';
 import { ApplicationActivityModal } from './ApplicationActivity';
+import { GuidedWorkflow } from './GuidedWorkflow';
 import { LogActivityModal, activityAppOf, canLogActivity } from './StudentActivity';
 import { useChat } from '../store/chat';
 import { useToast } from './feedback';
@@ -236,8 +237,8 @@ export function SheetApplicationModal({ record, opts, base, onClose, onSaved }: 
             Use Messages to talk to the agent and share documents for this application; Log Activity shows its full history.
           </div>
         </div>
-        <h4 className="mb-2 mt-6 text-sm font-semibold text-heading">Tracking</h4>
-        <TrackingEditor record={record} opts={opts} onSaved={onSaved} />
+        <h4 className="mb-2 mt-6 text-sm font-semibold text-heading">Application workflow</h4>
+        <GuidedWorkflow recordId={record.record_id} initial={record} opts={opts} editable={canEditTracking(session)} onSaved={onSaved} />
         <h4 className="mb-2 mt-6 text-sm font-semibold text-heading">Assignment and escalation history</h4>
         <RecordTaskHistory studentId={record.student_id} />
       </Modal>

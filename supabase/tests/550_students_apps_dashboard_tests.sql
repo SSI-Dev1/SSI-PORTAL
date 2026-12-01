@@ -121,15 +121,19 @@ select pg_temp.check((public.student_dashboard('{"search":"dash.test","priority"
 
 \echo '== tracking updates and permissions'
 select pg_temp.act_as(:app);
-select pg_temp.check((public.set_application_tracking('p:dddddddd-0000-4000-8000-000000000003', 'offer', 'conditional') ->> 'changed')::boolean, 'Applications team updates a sheet row');
+-- 0082: the order is enforced (an offer needs a submitted application; a visa status needs a deposit).
+select pg_temp.denied($q$select public.set_application_tracking('p:dddddddd-0000-4000-8000-000000000003', 'offer', 'conditional')$q$, 'no offer on a not-submitted application', '%Submitted before%');
+select pg_temp.check((public.set_application_tracking('p:dddddddd-0000-4000-8000-000000000001', 'offer', 'conditional') ->> 'changed')::boolean, 'Applications team updates a sheet row');
 select pg_temp.check(public.set_application_tracking('a:dash-a1', 'priority', 'priority_1') is not null, '...and a CRM application priority');
+select pg_temp.denied($q$select public.set_application_tracking('a:dash-a1', 'visa', 'processing')$q$, 'no visa status before the deposit', '%deposit%');
+select pg_temp.check(public.set_application_tracking('a:dash-a1', 'fee', 'initial_paid') is not null, '...its deposit');
 select pg_temp.check(public.set_application_tracking('a:dash-a1', 'visa', 'processing') is not null, '...and its visa status');
 select pg_temp.check(not (public.set_application_tracking('a:dash-a1', 'visa', 'processing') ->> 'changed')::boolean, 'repeat = no change, no second history row');
 select pg_temp.denied($q$select public.set_application_tracking('a:dash-a1', 'visa', 'approved-ish')$q$, 'unknown value', '%Unknown value%');
 select pg_temp.denied($q$select public.set_application_tracking('a:dash-a1', 'stage', 'dropped')$q$, 'CRM stage follows status', '%follows its status%');
 select pg_temp.trusted();
-select pg_temp.check((select offer_code = 'conditional' and offer_status = 'Conditional Offer' from public.student_university_preferences where id = 'dddddddd-0000-4000-8000-000000000003'), 'sheet row: code and text updated together');
-select pg_temp.check((select count(*) from public.application_tracking_log where record_id in ('a:dash-a1', 'p:dddddddd-0000-4000-8000-000000000003')) = 3, '3 history rows');
+select pg_temp.check((select offer_code = 'conditional' and offer_status = 'Conditional Offer' from public.student_university_preferences where id = 'dddddddd-0000-4000-8000-000000000001'), 'sheet row: code and text updated together');
+select pg_temp.check((select count(*) from public.application_tracking_log where record_id in ('a:dash-a1', 'p:dddddddd-0000-4000-8000-000000000001')) = 4, '4 history rows');
 select pg_temp.check((select visa = 'processing' and priority = 'priority_1' from public.application_records where record_id = 'a:dash-a1'), 'counts follow the update');
 update public.student_university_preferences set current_status = 'Deferred with offer' where id = 'dddddddd-0000-4000-8000-000000000003';
 select pg_temp.check((select current_code = 'deferred_with_offer' from public.student_university_preferences where id = 'dddddddd-0000-4000-8000-000000000003'), 'text change (re-import) recodes');

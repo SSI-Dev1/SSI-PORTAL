@@ -109,8 +109,13 @@ select pg_temp.check((select count(*) from public.application_activity('la-a1') 
 
 \echo '== visa stage change recorded'
 select pg_temp.act_as(:at);
+-- 0082: a visa status needs a submitted application with an offer and a deposit first.
+select public.set_application_tracking('p:' || :p1, 'offer', 'unconditional');
+select public.set_application_tracking('p:' || :p1, 'fee', 'initial_paid');
 select pg_temp.check((public.set_application_tracking('p:' || :p1, 'visa', 'received') ->> 'changed')::boolean, 'CAS Received -> Visa Received');
 select pg_temp.check((select count(*) from public.application_activity('p:' || :p1) where title = 'Visa status changed' and from_value = 'CAS Received' and to_value = 'Visa Received') = 1, 'visa change in Log Activity, previous and new');
+select public.set_application_tracking('a:la-a1', 'offer', 'conditional');
+select public.set_application_tracking('a:la-a1', 'fee', 'initial_paid');
 select pg_temp.check((public.set_application_tracking('a:la-a1', 'visa', 'cas_waiting') ->> 'changed')::boolean, 'CRM application accepts CAS Waiting');
 
 \echo '== hierarchy (0079): Application Executive escalates to their PSO or a Partnership Officer under the same Senior IRM'

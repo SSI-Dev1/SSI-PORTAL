@@ -4,7 +4,7 @@ import {
   ArrowUpRight, CheckCircle2, ClipboardList, Clock, Download, Eye, FilePlus2, FileStack, FileText, Filter, FolderOpen, History, MessageSquare, MoreHorizontal, PauseCircle,
   RotateCcw, Trash2, UserPlus, XCircle,
 } from 'lucide-react';
-import { Alert, Avatar, Button, Card, DateRangePicker, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Segmented, Table } from '../../components/ui';
+import { Alert, Avatar, Badge, Button, Card, DateRangePicker, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Segmented, Table } from '../../components/ui';
 import { useToast } from '../../components/feedback';
 import { ApplicationForm } from '../../components/forms/ApplicationForm';
 import { ApplicationDetailsModal } from '../../components/ApplicationDetailsModal';
@@ -189,7 +189,7 @@ export default function Applications() {
                       <td className="max-w-[200px] px-3.5 py-3"><div className="line-clamp-2 text-ink-soft">{r.programme ?? '—'}</div></td>
                       <td className="whitespace-nowrap px-3.5 py-3 text-ink-soft">{r.intake ?? '—'}</td>
                       <td className="px-3.5 py-3">
-                        <TrackingBadge kind="stage" code={r.stage} />
+                        <TrackingBadge kind="stage" code={r.stage} />{r.deferred && <Badge tone="violet" className="ml-1">Deferred</Badge>}
                         <div className="mt-0.5 max-w-[160px] truncate text-[11px] text-ink-mute" title={r.status_label}>{r.status_label}</div>
                       </td>
                       <td className="px-3.5 py-3"><PriorityBadge opts={opts} code={r.priority} /></td>

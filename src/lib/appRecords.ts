@@ -251,10 +251,6 @@ export function useFilterOptions() {
   return { opts, reload: load };
 }
 
-/** One page of the applications behind a breakdown figure (0083). */
-export const fetchRecordsPage = (f: RecordFilters, offset: number, limit: number) =>
-  rpc<AppDashboard>('application_dashboard', { f: cleanFilters(f), p_offset: offset, p_limit: limit });
-
 export async function fetchAllRecords(fn: 'application_dashboard' | 'student_dashboard', f: RecordFilters) {
   return rpc<AppDashboard & StudentDashboard>(fn, { f: cleanFilters(f), p_offset: 0, p_limit: 5000 });
 }

@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowUpRight, CheckCircle2, ClipboardList, Clock, Download, Eye, FilePlus2, FileStack, FileText, Filter, FolderOpen, History, MessageSquare, MoreHorizontal, PauseCircle,
-  RotateCcw, Trash2, UserPlus, XCircle,
+  ArrowUpRight, CheckCircle2, ClipboardList, Clock, Download, Eye, FilePlus2, FileStack, FileText, FolderOpen, History, MessageSquare, MoreHorizontal, PauseCircle,
+  Trash2, UserPlus, XCircle,
 } from 'lucide-react';
-import { Alert, Avatar, Badge, Button, Card, DateRangePicker, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Segmented, Table } from '../../components/ui';
+import { Alert, Avatar, Badge, Button, Card, EmptyState, Menu, PageHeader, Pagination, SearchInput, Segmented, Table } from '../../components/ui';
 import { useToast } from '../../components/feedback';
 import { ApplicationForm } from '../../components/forms/ApplicationForm';
 import { ApplicationDetailsModal } from '../../components/ApplicationDetailsModal';
 import { ChatButton } from '../../components/ApplicationChat';
 import { ApplicationActivityModal } from '../../components/ApplicationActivity';
+import { MultiFilter, RecordFilterPanel } from '../../components/RecordFilterPanel';
 import { LogActivityModal, activityAppOf, canLogActivity } from '../../components/StudentActivity';
 import { useChat } from '../../store/chat';
 import { useLookup, useScoped, useStore } from '../../store/store';
@@ -122,26 +123,15 @@ export default function Applications() {
 
       {view === 'list' && (
         <>
-          <Card className="mb-5 p-4">
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-              <FilterSelect label="All countries" value={fl.draft.country ?? ''} onChange={(v) => fl.set('country', v)} options={opts?.countries ?? []} />
-              {staff && <FilterSelect label="All agents" value={fl.draft.partner ?? ''} onChange={(v) => fl.set('partner', v)}
-                options={(opts?.agents ?? []).map((a) => ({ value: a.id, label: lk.partner.get(a.id)?.internal ? 'Direct' : a.name }))} />}
-              <FilterSelect label="All universities" value={fl.draft.university ?? ''} onChange={(v) => fl.set('university', v)} options={opts?.universities ?? []} />
-              <FilterSelect label="All programmes" value={fl.draft.programme ?? ''} onChange={(v) => fl.set('programme', v)} options={opts?.programmes ?? []} />
-              <FilterSelect label="All intakes" value={fl.draft.intake ?? ''} onChange={(v) => fl.set('intake', v)} options={opts?.intakes ?? []} />
-              <div className="col-span-2 sm:col-span-1"><DateRangePicker className="w-full" aria-label="Application date" placeholder="Application date" from={fl.draft.from ?? ''} to={fl.draft.to ?? ''}
-                onChange={(r) => { fl.set('from', r.from); fl.set('to', r.to); }} /></div>
-              <FilterSelect label="All statuses" value={fl.draft.status ?? ''} onChange={(v) => fl.set('status', v)} options={statusOptions} />
-              <FilterSelect label="All priorities" value={fl.draft.priority ?? ''} onChange={(v) => fl.set('priority', v)}
+          {/* Same filters as Students; here every matching application is listed (a student can appear more than once). */}
+          <RecordFilterPanel fl={fl} opts={opts}
+            agents={staff ? [{ value: 'direct', label: 'Direct' }, ...(opts?.agents ?? []).filter((a) => !lk.partner.get(a.id)?.internal).map((a) => ({ value: a.id, label: a.name }))] : null}
+            extra={<>
+              <MultiFilter label="All statuses" value={fl.draft.status} onChange={(v) => fl.set('status', v)} options={statusOptions} />
+              <MultiFilter label="All priorities" value={fl.draft.priority} onChange={(v) => fl.set('priority', v)}
                 options={[...(opts?.priorities ?? []).map((p) => ({ value: p.code, label: p.label })), { value: 'none', label: 'Not set' }]} />
               <SearchInput value={fl.search} onChange={fl.setSearch} placeholder="Search by student ID or name…" className="col-span-2" />
-              <div className="col-span-2 flex items-center gap-2 lg:justify-end">
-                <Button icon={Filter} onClick={fl.apply} variant={fl.dirty ? 'primary' : 'secondary'}>Apply Filters</Button>
-                <Button variant="ghost" icon={RotateCcw} onClick={fl.reset}>Reset</Button>
-              </div>
-            </div>
-          </Card>
+            </>} />
 
           {dash.error && <Alert tone="error" className="mb-4">{dash.error}</Alert>}
 

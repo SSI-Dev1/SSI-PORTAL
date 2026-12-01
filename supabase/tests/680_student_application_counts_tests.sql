@@ -64,5 +64,9 @@ select pg_temp.check((select sum(value::int) from jsonb_each_text(public.applica
   = (public.application_dashboard('{}', 0, 1) ->> 'total')::int, 'All Applications = Priority 1 + Other (+ not set)');
 select pg_temp.check(jsonb_array_length(public.application_dashboard('{"search":"multi@cnt.test"}', 0, 5000) -> 'rows') = (public.application_dashboard('{"search":"multi@cnt.test"}', 0, 1) ->> 'total')::int,
   'Test 5: list / export rows = the count');
+-- Same filters on both pages: Students lists the student once, Applications lists every matching application.
+select pg_temp.check((public.application_dashboard('{"search":"multi@cnt.test","university":["University A","University B"],"country":["United Kingdom"]}', 0, 50) ->> 'total')::int = 2
+  and (public.student_dashboard('{"search":"multi@cnt.test","university":["University A","University B"],"country":["United Kingdom"]}', 0, 50) ->> 'total_students')::int = 1,
+  'one filter: 2 applications on Applications, 1 student on Students');
 rollback;
 \echo '680 OK'

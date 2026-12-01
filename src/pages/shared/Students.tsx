@@ -18,8 +18,9 @@ import { exportCsv } from '../../components/hr';
 import { BreakdownCard, StatCard, TrackingBadge } from '../../components/RecordsUI';
 import {
   MULTI, TRACKING_LABELS, fetchAllRecords, priorityLabel, splitMulti, studentNo, trackingLabel, useAppliedFilters, useFilterOptions, useStudentDashboard,
-  type StudentRow,
+  type RecordFilters, type StudentRow,
 } from '../../lib/appRecords';
+import { BreakdownList } from '../../components/BreakdownList';
 
 export const studentTone: Record<StudentStatus, Tone> = { Lead: 'blue', Active: 'green', Enrolled: 'navy', 'On Hold': 'amber' };
 
@@ -44,6 +45,13 @@ export default function Students() {
   const [importing, setImporting] = useState(false);
   const [taskFor, setTaskFor] = useState<StudentRow | null>(null);
   const [exporting, setExporting] = useState(false);
+  // Breakdown drill-down: the applications behind one figure, with the page filters.
+  const [drillOf, setDrillOf] = useState<{ title: string; filters: RecordFilters } | null>(null);
+  const labels: Record<string, Record<string, string>> = {
+    offer: { received: 'Total Offers Received', ...TRACKING_LABELS.offer }, current: TRACKING_LABELS.current, fee: TRACKING_LABELS.fee, visa: TRACKING_LABELS.visa,
+  };
+  const drill = (k: 'offer' | 'current' | 'fee' | 'visa', v: string, card: string) =>
+    setDrillOf({ title: `${card} · ${labels[k][v] ?? v}`, filters: { ...fl.applied, [k]: v } });
 
   useEffect(() => {
     if (params.get('new') === '1') {
@@ -147,25 +155,28 @@ export default function Students() {
 
 
       <div className="mb-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <BreakdownCard title="Offer Status" base={base} items={[
+        <BreakdownCard title="Offer Status" base={base} onPick={(k) => drill('offer', k, 'Offer Status')} items={[
           { key: 'received', label: 'Total Offers Received', value: st?.offer.received ?? 0, color: 'blue' },
           { key: 'unconditional', label: 'Unconditional Offer', value: st?.offer.unconditional ?? 0, color: 'green' },
           { key: 'conditional', label: 'Conditional Offer', value: st?.offer.conditional ?? 0, color: 'orange' },
           { key: 'waiting', label: 'Offer Waiting', value: st?.offer.waiting ?? 0, color: 'violet' },
           { key: 'rejected', label: 'Offer Rejected / Ineligible', value: st?.offer.rejected ?? 0, color: 'red' },
         ]} />
-        <BreakdownCard title="Current Status" base={base} items={[
+        <BreakdownCard title="Current Status" base={base} onPick={(k) => drill('current', k, 'Current Status')} items={[
           { key: 'will_proceed', label: 'Offer Received & Will Proceed', value: st?.current.will_proceed ?? 0, color: 'blue' },
           { key: 'offer_waiting', label: 'Offer Waiting', value: st?.current.offer_waiting ?? 0, color: 'green' },
           { key: 'deferred_with_offer', label: 'Deferred With Offer', value: st?.current.deferred_with_offer ?? 0, color: 'orange' },
           { key: 'deferred_without_offer', label: 'Deferred Without Offer', value: st?.current.deferred_without_offer ?? 0, color: 'violet' },
           { key: 'on_hold_with_offer', label: 'On Hold With Offer', value: st?.current.on_hold_with_offer ?? 0, color: 'teal' },
         ]} />
-        <BreakdownCard title="Fee Payment Status" base={base} items={[
-          { key: 'initial_paid', label: 'Initial Fee Paid', value: st?.fee.initial_paid ?? 0, color: 'blue' },
+        <BreakdownCard title="Fee Payment Status" base={base} onPick={(k) => drill('fee', k, 'Fee Payment Status')} items={[
+          { key: 'initial_paid', label: 'Deposit Paid', value: st?.fee.initial_paid ?? 0, color: 'blue' },
           { key: 'full_paid', label: 'Full Fee Paid', value: st?.fee.full_paid ?? 0, color: 'green' },
-        ]} footnote={base ? `Bars show the share of the ${base.toLocaleString()} applications in view.` : undefined} />
-        <BreakdownCard title="Visa Status" base={base} items={[
+        ]} footnote={base ? `Bars show the share of the ${base.toLocaleString()} applications in view. Click a figure to see the applications.` : undefined} />
+        <BreakdownCard title="Visa Status" base={base} onPick={(k) => drill('visa', k, 'Visa Status')} items={[
+          ...(['cas_waiting', 'acceptance_waiting', 'cas_processing', 'cas_received'] as const)
+            .filter((k) => (st?.visa as Record<string, number> | undefined)?.[k])
+            .map((k) => ({ key: k, label: TRACKING_LABELS.visa[k], value: (st?.visa as Record<string, number>)[k], color: 'teal' as const })),
           { key: 'processing', label: 'Visa Processing', value: st?.visa.processing ?? 0, color: 'blue' },
           { key: 'submitted', label: 'Visa Submitted', value: st?.visa.submitted ?? 0, color: 'green' },
           { key: 'received', label: 'Visa Received', value: st?.visa.received ?? 0, color: 'orange' },
@@ -243,6 +254,7 @@ export default function Students() {
         <p className="mt-2 text-xs text-ink-mute">Showing students with a “{priorityLabel(opts, fl.applied.priority === 'none' ? null : fl.applied.priority)}” application.</p>
       )}
 
+      <BreakdownList title={drillOf?.title ?? null} filters={drillOf?.filters ?? {}} base={scoped.base} onClose={() => setDrillOf(null)} />
       {importing && <StudentImportDialog onClose={() => setImporting(false)} />}
       <StudentForm open={formOpen} onClose={() => setFormOpen(false)} student={editing} onSaved={(id) => { void dash.reload(); if (!editing) navigate(`${scoped.base}/students/${id}`); }} />
       <ApplicationForm open={!!appFor} onClose={() => setAppFor(undefined)} studentId={appFor} onSaved={() => navigate(`${scoped.base}/applications`)} />

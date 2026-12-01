@@ -91,6 +91,9 @@ export interface FilterOptions {
   statuses: string[];
   agents: { id: string; name: string }[];
   priorities: { code: string; label: string; active: boolean }[];
+  /** 0081 */
+  aggregators?: string[];
+  student_intakes?: string[];
 }
 
 /** Filters as the server reads them (empty string = not set). */
@@ -99,18 +102,33 @@ export interface RecordFilters {
   intake?: string;
   from?: string;
   to?: string;
-  submitted?: '' | 'yes' | 'no';
+  submitted?: string; // 'yes' | 'no' (several joined with MULTI)
   priority?: string;
   status?: string;
   partner?: string;
   university?: string;
   programme?: string;
+  /** 0081 Students filters (several values joined with MULTI). */
+  student_intake?: string;
+  aggregator?: string;
+  current?: string;
+  fee?: string;
+  recv_from?: string;
+  recv_to?: string;
+  sub_from?: string;
+  sub_to?: string;
+  offer_from?: string;
+  offer_to?: string;
   search?: string;
   /** One student's applications (student details page). */
   student?: string;
 }
+/** Several chosen values of one filter, kept as one string in the filter state and sent to the server as a list. */
+export const MULTI = '\u001f';
+export const splitMulti = (v: string | undefined) => (v ? v.split(MULTI).filter(Boolean) : []);
 export const cleanFilters = (f: RecordFilters) =>
-  Object.fromEntries(Object.entries(f).filter(([, v]) => typeof v === 'string' && v.trim() !== '').map(([k, v]) => [k, (v as string).trim()]));
+  Object.fromEntries(Object.entries(f).filter(([, v]) => typeof v === 'string' && v.trim() !== '')
+    .map(([k, v]) => [k, (v as string).includes(MULTI) ? splitMulti(v as string) : (v as string).trim()]));
 
 export const studentNo = (n: number | null | undefined) => (n ? `STU${String(n).padStart(6, '0')}` : '—');
 

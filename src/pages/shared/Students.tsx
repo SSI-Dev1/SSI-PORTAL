@@ -4,7 +4,7 @@ import {
   Download, Eye, FilePlus2, FileSpreadsheet, FileText, Filter, History, ListChecks, MoreHorizontal, PauseCircle, Pencil, Plus, RotateCcw,
   Trash2, UserPlus, Users, XCircle,
 } from 'lucide-react';
-import { Alert, Avatar, Button, Card, DateRangePicker, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Table } from '../../components/ui';
+import { Alert, Avatar, Button, Card, DateRangePicker, EmptyState, Menu, PageHeader, Pagination, SearchInput, SelectMenu, Table, Tabs } from '../../components/ui';
 import { useConfirm, useToast } from '../../components/feedback';
 import { StudentForm } from '../../components/forms/StudentForm';
 import { ApplicationForm } from '../../components/forms/ApplicationForm';
@@ -15,9 +15,9 @@ import { partnerCan, type PartnerPermission } from '../../auth/roles';
 import { StudentImportDialog, canImportStudents } from '../../components/StudentImport';
 import { RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { exportCsv } from '../../components/hr';
-import { BreakdownCard, PrioritySelector, StatCard, TrackingBadge } from '../../components/RecordsUI';
+import { BreakdownCard, StatCard, TrackingBadge } from '../../components/RecordsUI';
 import {
-  fetchAllRecords, priorityLabel, studentNo, trackingLabel, useAppliedFilters, useFilterOptions, useStudentDashboard,
+  MULTI, TRACKING_LABELS, fetchAllRecords, priorityLabel, splitMulti, studentNo, trackingLabel, useAppliedFilters, useFilterOptions, useStudentDashboard,
   type StudentRow,
 } from '../../lib/appRecords';
 
@@ -38,6 +38,12 @@ export default function Students() {
   const fl = useAppliedFilters({ partner: params.get('partner') ?? '' });
   const { opts } = useFilterOptions();
   const dash = useStudentDashboard(fl.applied, fl.page, PER_PAGE);
+  // Tab counts: the same filters with Priority 1 / any / Other (one row each; the server counts students).
+  const p1 = useStudentDashboard({ ...fl.applied, priority: 'priority_1' }, 1, 1);
+  const all = useStudentDashboard({ ...fl.applied, priority: '' }, 1, 1);
+  const oth = useStudentDashboard({ ...fl.applied, priority: 'other' }, 1, 1);
+  const tabCounts = { p1: p1.data?.total_students, total: all.data?.total_students, other: oth.data?.total_students };
+  const tab = fl.applied.priority === 'priority_1' ? 'priority_1' : fl.applied.priority === 'other' ? 'other' : 'total';
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Student | undefined>();
   const [appFor, setAppFor] = useState<string | undefined>();
@@ -100,26 +106,39 @@ export default function Students() {
         </>}
       />
 
-      {/* Filters: chosen values apply with "Apply Filters"; search applies as you type. */}
+      {/* Students: Priority 1 | Total | Other — student counts with every other filter applied. */}
+      <Tabs className="mb-4" value={tab} onChange={(v) => fl.quick('priority', v === 'total' ? '' : v)}
+        tabs={[{ value: 'priority_1', label: 'Students · Priority 1', count: tabCounts.p1 }, { value: 'total', label: 'Total', count: tabCounts.total },
+               { value: 'other', label: 'Other', count: tabCounts.other }]} />
+
+      {/* Filters (student sheet columns): chosen values apply with "Apply Filters"; search applies as you type. */}
       <Card className="mb-5 p-4">
         <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-          <FilterSelect label="All countries" value={fl.draft.country ?? ''} onChange={(v) => fl.set('country', v)} options={opts?.countries ?? []} />
-          <FilterSelect label="All intakes" value={fl.draft.intake ?? ''} onChange={(v) => fl.set('intake', v)} options={opts?.intakes ?? []} />
-          <div className="col-span-2 sm:col-span-1"><DateRangePicker className="w-full" aria-label="Application date range" placeholder="Application date range" from={fl.draft.from ?? ''} to={fl.draft.to ?? ''}
-            onChange={(r) => { fl.set('from', r.from); fl.set('to', r.to); }} /></div>
-          <FilterSelect label="Application submitted: All" value={fl.draft.submitted ?? ''} onChange={(v) => fl.set('submitted', v)}
-            options={[{ value: 'yes', label: 'Submitted' }, { value: 'no', label: 'Not submitted' }]} />
-          <FilterSelect label="All priorities" value={fl.draft.priority ?? ''} onChange={(v) => fl.set('priority', v)}
-            options={[...(opts?.priorities ?? []).map((p) => ({ value: p.code, label: p.label })), { value: 'none', label: 'Not set' }]} />
+          <MultiFilter label="All countries" value={fl.draft.country} onChange={(v) => fl.set('country', v)} options={opts?.countries ?? []} />
+          <MultiFilter label="All intakes" value={fl.draft.student_intake} onChange={(v) => fl.set('student_intake', v)} options={opts?.student_intakes ?? []} />
+          <DateRange label="Application receive date" from={fl.draft.recv_from} to={fl.draft.recv_to} onChange={(a, b) => { fl.set('recv_from', a); fl.set('recv_to', b); }} />
+          <DateRange label="Application submitted date" from={fl.draft.sub_from} to={fl.draft.sub_to} onChange={(a, b) => { fl.set('sub_from', a); fl.set('sub_to', b); }} />
           {staff && (
-            <FilterSelect label="All agents" value={fl.draft.partner ?? ''} onChange={(v) => fl.set('partner', v)}
-              options={scoped.partners.map((p) => ({ value: p.id, label: p.internal ? 'Direct' : p.name }))} />
+            <MultiFilter label="Agent name" value={fl.draft.partner} onChange={(v) => fl.set('partner', v)}
+              options={[{ value: 'direct', label: 'Direct' }, ...scoped.partners.filter((p) => !p.internal).map((p) => ({ value: p.id, label: p.name }))]} />
           )}
-          <div className="col-span-2 flex items-center gap-2 lg:justify-end">
+          <MultiFilter label="Aggregator" value={fl.draft.aggregator} onChange={(v) => fl.set('aggregator', v)} options={opts?.aggregators ?? []} />
+          <MultiFilter label="Program intake" value={fl.draft.intake} onChange={(v) => fl.set('intake', v)} options={opts?.intakes ?? []} />
+          <MultiFilter label="University" value={fl.draft.university} onChange={(v) => fl.set('university', v)} options={opts?.universities ?? []} />
+          <MultiFilter label="Submitted / Not submitted" value={fl.draft.submitted} onChange={(v) => fl.set('submitted', v)}
+            options={[{ value: 'yes', label: 'Submitted' }, { value: 'no', label: 'Not submitted' }]} />
+          <MultiFilter label="Program title" value={fl.draft.programme} onChange={(v) => fl.set('programme', v)} options={opts?.programmes ?? []} />
+          <DateRange label="Offer received date" from={fl.draft.offer_from} to={fl.draft.offer_to} onChange={(a, b) => { fl.set('offer_from', a); fl.set('offer_to', b); }} />
+          <MultiFilter label="Current status" value={fl.draft.current} onChange={(v) => fl.set('current', v)}
+            options={[...Object.entries(TRACKING_LABELS.current).map(([value, label]) => ({ value, label })), { value: 'none', label: 'Not recorded' }]} />
+          <MultiFilter label="Paid status" value={fl.draft.fee} onChange={(v) => fl.set('fee', v)}
+            options={[...Object.entries(TRACKING_LABELS.fee).map(([value, label]) => ({ value, label })), { value: 'none', label: 'Not recorded' }]} />
+          <div className="col-span-2 flex items-center gap-2 lg:col-span-3 lg:justify-end">
             <Button icon={Filter} onClick={fl.apply} variant={fl.dirty ? 'primary' : 'secondary'}>Apply Filters</Button>
             <Button variant="ghost" icon={RotateCcw} onClick={fl.reset}>Reset</Button>
           </div>
         </div>
+        <p className="mt-2 text-[11px] text-ink-mute">Receive dates are kept for applications added from now on; submission and offer dates come from the sheet and are recorded automatically when an application is marked Submitted or an offer is recorded.</p>
       </Card>
 
       {dash.error && <Alert tone="error" className="mb-4">{dash.error}</Alert>}
@@ -134,7 +153,6 @@ export default function Students() {
           onClick={() => fl.quick('status', fl.applied.status === 'dropped' ? '' : 'dropped')} />
       </div>
 
-      <PrioritySelector opts={opts} distribution={st?.priority} value={fl.applied.priority ?? ''} onChange={(v) => fl.quick('priority', v)} />
 
       <div className="mb-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <BreakdownCard title="Offer Status" base={base} items={[
@@ -238,5 +256,23 @@ export default function Students() {
       <ApplicationForm open={!!appFor} onClose={() => setAppFor(undefined)} studentId={appFor} onSaved={() => navigate(`${scoped.base}/applications`)} />
       <RecordTaskModal open={!!taskFor} onClose={() => setTaskFor(null)} studentId={taskFor?.id} recordLabel={taskFor ? `Student · ${taskFor.name}` : ''} />
     </>
+  );
+}
+
+/** Several values of one filter (sheet column); stored joined in the filter state. */
+function MultiFilter({ label, value, onChange, options }: { label: string; value?: string; onChange: (v: string) => void; options: (string | { value: string; label: string })[] }) {
+  const opts = options.map((o) => (typeof o === 'string' ? { value: o, label: o } : o));
+  const sel = splitMulti(value);
+  return (
+    <SelectMenu multiple size="sm" aria-label={label} value={sel} onChange={(v) => onChange(v.join(MULTI))} options={opts} placeholder={label} clearable
+      className="min-w-[9.5rem]" triggerClassName={sel.length ? 'border-brand-300 bg-brand-50/50 font-medium text-rust dark:bg-brand-50/50' : 'font-medium'}
+      renderValue={(s) => <span className={s.length ? 'truncate' : 'truncate text-ink-soft'}>{s.length === 0 ? label : s.length === 1 ? s[0].label : `${label}: ${s.length}`}</span>} />
+  );
+}
+
+function DateRange({ label, from, to, onChange }: { label: string; from?: string; to?: string; onChange: (from: string, to: string) => void }) {
+  return (
+    <div className="col-span-2 sm:col-span-1"><DateRangePicker className="w-full" aria-label={`${label} range`} placeholder={label} from={from ?? ''} to={to ?? ''}
+      onChange={(r) => onChange(r.from, r.to)} /></div>
   );
 }

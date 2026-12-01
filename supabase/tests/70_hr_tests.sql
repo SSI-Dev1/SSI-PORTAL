@@ -278,7 +278,9 @@ rollback;
 
 \echo '== Saturday off, holidays and leave'
 -- Next month: first Saturday off, a holiday on the first Monday.
-select (date_trunc('month', public.company_today()) + interval '1 month')::date as m1 \gset
+-- (In the last month of a leave year, next month is another leave year: stay in this one so the balances below apply.)
+select case when public.leave_year_of((date_trunc('month', public.company_today()) + interval '1 month')::date) = public.leave_year_of(public.company_today())
+            then (date_trunc('month', public.company_today()) + interval '1 month')::date else public.company_today() + 1 end as m1 \gset
 select (:'m1'::date + ((6 - extract(isodow from :'m1'::date)::int + 7) % 7))::date as sat1 \gset
 select (:'sat1'::date + 2)::date as mon1 \gset
 begin; select pg_temp.act_as(:hr);

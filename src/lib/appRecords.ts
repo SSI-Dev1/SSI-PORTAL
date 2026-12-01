@@ -133,6 +133,9 @@ export interface RecordFilters {
   offer_to?: string;
   /** 0082: 'yes' = deferred applications only */
   deferred?: string;
+  /** 0083: breakdown drill-down */
+  offer?: string;
+  visa?: string;
   search?: string;
   /** One student's applications (student details page). */
   student?: string;
@@ -247,6 +250,10 @@ export function useFilterOptions() {
   useRealtimeBump(['application_priorities'], () => void load());
   return { opts, reload: load };
 }
+
+/** One page of the applications behind a breakdown figure (0083). */
+export const fetchRecordsPage = (f: RecordFilters, offset: number, limit: number) =>
+  rpc<AppDashboard>('application_dashboard', { f: cleanFilters(f), p_offset: offset, p_limit: limit });
 
 export async function fetchAllRecords(fn: 'application_dashboard' | 'student_dashboard', f: RecordFilters) {
   return rpc<AppDashboard & StudentDashboard>(fn, { f: cleanFilters(f), p_offset: 0, p_limit: 5000 });

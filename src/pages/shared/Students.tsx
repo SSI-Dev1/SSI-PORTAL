@@ -55,7 +55,7 @@ export default function Students() {
   };
   const drill = (k: 'offer' | 'current' | 'fee' | 'visa', v: string, card: string) => {
     const same = pick?.k === k && pick.v === v;
-    setPick(same ? null : { k, v, label: `${card}: ${labels[k][v] ?? v}` });
+    setPick(same ? null : { k, v, label: `${card}: ${labels[k]?.[v] ?? v}` });
     fl.setPage(1);
     if (!same) window.setTimeout(() => listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   };

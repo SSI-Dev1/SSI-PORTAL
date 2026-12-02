@@ -93,7 +93,7 @@ export function BreakdownCard({ title, items, base, onPick, active, footnote }: 
 
 export function TrackingBadge({ kind, code }: { kind: TrackingKind; code: string | null | undefined }) {
   if (!code) return <span className="text-ink-mute">—</span>;
-  return <Badge tone={TRACKING_TONE[kind][code] ?? 'slate'}>{trackingLabel(kind, code)}</Badge>;
+  return <Badge tone={TRACKING_TONE[kind]?.[code] ?? 'slate'}>{trackingLabel(kind, code)}</Badge>;
 }
 
 export function PriorityBadge({ opts, code }: { opts: FilterOptions | null; code: string | null | undefined }) {

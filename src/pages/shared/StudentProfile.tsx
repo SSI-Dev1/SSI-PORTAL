@@ -264,8 +264,13 @@ export default function StudentProfile() {
                   <ul className="divide-y divide-line text-sm">
                     {log.map((l) => {
                       const r = records.find((x) => x.record_id === l.record_id);
-                      const name = (v: string | null) => (v == null ? 'Not recorded' : l.field === 'priority' ? priorityLabel(opts, v) : trackingLabel(l.field as TrackingKind, v) ?? v);
-                      const field = { priority: 'Priority', offer: 'Offer status', current: 'Current status', fee: 'Fee payment', visa: 'Visa status', stage: 'Application status' }[l.field] ?? l.field;
+                      // Guided workflow (0082) also logs follow-up dates, refunds, intake / university changes and submission answers.
+                      const name = (v: string | null) => (v == null ? 'Not recorded' : l.field === 'priority' ? priorityLabel(opts, v)
+                        : l.field === 'follow_up' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? formatDate(v)
+                        : l.field === 'refund' ? ({ pending: 'Pending', completed: 'Completed' } as Record<string, string>)[v] ?? v
+                        : trackingLabel(l.field as TrackingKind, v) ?? v);
+                      const field = ({ priority: 'Priority', offer: 'Offer status', current: 'Current status', fee: 'Fee payment', visa: 'Visa status', stage: 'Application status',
+                        follow_up: 'Follow-up date', refund: 'Refund', intake: 'Intake', university: 'University', submitted: 'Submitted' } as Record<string, string>)[l.field] ?? l.field;
                       return (
                         <li key={l.id} className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-center sm:gap-3">
                           <span className="w-40 shrink-0 text-xs text-ink-mute">{formatDate(l.changed_at)} · {timeAgo(l.changed_at)}</span>

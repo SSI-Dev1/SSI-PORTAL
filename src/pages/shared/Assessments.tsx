@@ -16,6 +16,7 @@ import type { AssessmentStatus, StudyLevel } from '../../data/types';
 import { COUNTRIES, INTAKES } from '../../data/seed';
 import { cn, countryFlag, formatDate, matches, timeAgo, type Tone } from '../../lib/utils';
 import { supabase } from '../../auth/auth';
+import { hasCached, trackRefresh, useCached } from '../../lib/pageCache';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { AttachmentCard, OptionalDocumentsPicker } from '../../components/AppFilesUI';
 import { PermanentDeleteDialog } from '../../components/PermanentDelete';
@@ -43,15 +44,16 @@ async function call<T>(fn: string, args: Record<string, unknown>): Promise<{ ok:
 }
 
 function useAssessments() {
-  const [rows, setRows] = useState<Row[] | null>(null);
+  const [rows, setRows] = useCached<Row[] | null>('assessments', null); // page cache: shown at once on return
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     if (!supabase) { setRows([]); return; }
-    const { data, error: e } = await supabase.from('assessments').select('*').order('requested_at', { ascending: false }).limit(2000);
+    const call = supabase.from('assessments').select('*').order('requested_at', { ascending: false }).limit(2000);
+    const { data, error: e } = await (hasCached('assessments') ? trackRefresh(call) : call);
     if (e) { setError(/profile|schema cache/.test(e.message) ? 'Run migration 0074 to use Profile Assessment.' : e.message); setRows([]); return; }
     setError('');
     setRows(((data ?? []) as Row[]).map((r) => ({ ...r, profile: r.profile ?? {} })));
-  }, []);
+  }, [setRows]);
   useEffect(() => {
     void load();
     if (!supabase) return;

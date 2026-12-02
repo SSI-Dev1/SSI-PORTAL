@@ -15,6 +15,9 @@ import { useHR } from '../../store/hr';
 import { useStore } from '../../store/store';
 import { rpc } from '../../lib/agencies';
 import { supabase } from '../../auth/auth';
+import { hasCached, trackRefresh, useCached } from '../../lib/pageCache';
+
+const templateIdKey = (t: string | null | undefined, d: string) => (t ? `report_metrics:${t}:${d}` : null);
 import { companyDate, fmtDay, type MetricValue } from '../../data/hr';
 import { chosenDesignation } from '../../layouts/Sidebar';
 import { agencyAccess, type PendingWork } from '../../lib/agencies';
@@ -63,7 +66,8 @@ export default function MyReport() {
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState<'save' | 'submit' | null>(null);
   const inFlight = useRef(false);
-  const [live, setLive] = useState<Record<string, MetricValue>>({});
+  // Page cache: the figures of this report day show at once on return and refresh quietly.
+  const [live, setLive] = useCached<Record<string, MetricValue>>(templateIdKey(templateId, date), {});
   const [showing, setShowing] = useState<{ key: string; label: string } | null>(null);
   const [logFor, setLogFor] = useState<string[] | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -82,9 +86,10 @@ export default function MyReport() {
   // Live figures from the server; re-read whenever recorded work or the CRM changes.
   const refresh = useCallback(async () => {
     if (!supabase || !templateId || !editable) return;
-    const { data: m } = await supabase.rpc('report_metrics', { p_template: templateId, p_date: date });
+    const call = supabase.rpc('report_metrics', { p_template: templateId, p_date: date });
+    const { data: m } = await (hasCached(templateIdKey(templateId, date)) ? trackRefresh(call) : call);
     setLive((m ?? {}) as Record<string, MetricValue>);
-  }, [templateId, date, editable]);
+  }, [templateId, date, editable, setLive]);
   useEffect(() => { void refresh(); }, [refresh, data.activities, db.applications]);
 
   const metrics: Record<string, MetricValue | number | undefined> = editable ? live : (existing?.metricDetails && Object.keys(existing.metricDetails).length ? existing.metricDetails : existing?.metrics ?? {});

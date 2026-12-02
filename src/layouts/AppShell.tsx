@@ -15,6 +15,7 @@ import { ThemeMenu } from '../components/ThemeSwitcher';
 import { useAuth } from '../auth/AuthProvider';
 import { cn, countryFlag, fullName, matches, timeAgo, updateStatus } from '../lib/utils';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { useUpdating } from '../lib/pageCache';
 
 export default function AppShell() {
   const { session, loading, loadError, retryLoad } = useStore();
@@ -421,7 +422,8 @@ function Notifications() {
 /** Small status pill: green when the realtime connection is up. */
 function LiveIndicator() {
   const { live } = useStore();
-  const label = live === 'live' ? 'Live' : live === 'offline' ? 'Reconnecting…' : 'Connecting…';
+  const updating = useUpdating(); // a page is quietly refreshing data already on screen
+  const label = live === 'live' ? (updating ? 'Updating…' : 'Live') : live === 'offline' ? 'Reconnecting…' : 'Connecting…';
   return (
     <span
       className={cn(

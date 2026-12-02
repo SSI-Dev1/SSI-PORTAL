@@ -2,6 +2,7 @@
 // goes through a server function (permission, validation, history and report credit happen there);
 // the browser only reads what row-level security allows and listens for realtime changes.
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { hasCached, trackRefresh, useCached } from './pageCache';
 import { supabase } from '../auth/auth';
 import { serverMessage } from '../data/hr';
 import type { Tone } from './utils';
@@ -70,12 +71,14 @@ export async function leadRpc<T = unknown>(fn: string, args: Record<string, unkn
 /** Harness only: sample data. */
 export const LeadsDemo = createContext<{ leads: Lead[]; activities: LeadActivity[]; tasks: LeadTask[] } | null>(null);
 
-function useLive<T>(load: () => Promise<T>, tables: string[], demo: T | null) {
-  const [data, setData] = useState<T | null>(demo);
+/** `key` names the data for the page cache: re-opening the page shows it at once while it refreshes quietly. */
+function useLive<T>(key: string, load: () => Promise<T>, tables: string[], demo: T | null) {
+  const ck = demo ? null : key;
+  const [data, setData] = useCached<T | null>(ck, demo);
   const [error, setError] = useState<string | null>(null);
   const run = useCallback(async () => {
-    try { setData(await load()); setError(null); } catch (e) { setError((e as Error).message); }
-  }, [load]);
+    try { setData(await (hasCached(ck) ? trackRefresh(load()) : load())); setError(null); } catch (e) { setError((e as Error).message); }
+  }, [load, ck, setData]);
   useEffect(() => {
     void run();
     if (!supabase || demo) return;
@@ -104,7 +107,7 @@ export function useLeads() {
     if (error) throw fail(error.message);
     return (data ?? []) as Lead[];
   }, [demo]);
-  return useLive(load, ['leads'], demo?.leads ?? null);
+  return useLive('leads:list', load, ['leads'], demo?.leads ?? null);
 }
 
 /** Activity history and follow-ups of one lead (live). */
@@ -120,5 +123,5 @@ export function useLeadDetail(id: string) {
     if (a.error || t.error) throw fail((a.error ?? t.error)!.message);
     return { activities: (a.data ?? []) as LeadActivity[], tasks: (t.data ?? []) as LeadTask[] };
   }, [demo, id]);
-  return useLive(load, ['lead_activities', 'lead_tasks'], demo ? { activities: demo.activities.filter((a) => a.lead_id === id), tasks: demo.tasks.filter((t) => t.lead_id === id) } : null);
+  return useLive(`leads:detail:${id}`, load, ['lead_activities', 'lead_tasks'], demo ? { activities: demo.activities.filter((a) => a.lead_id === id), tasks: demo.tasks.filter((t) => t.lead_id === id) } : null);
 }

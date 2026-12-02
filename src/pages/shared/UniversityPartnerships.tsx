@@ -9,6 +9,7 @@ import { Alert, Badge, Button, Card, DatePicker, TimePicker, EmptyState, Field, 
 import { useToast } from '../../components/feedback';
 import { useStore } from '../../store/store';
 import { supabase } from '../../auth/auth';
+import { hasCached, trackRefresh, useCached } from '../../lib/pageCache';
 import { matches } from '../../lib/utils';
 import { agencyAccess, fmtDate, fmtWhen, rpc, today } from '../../lib/agencies';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
@@ -41,18 +42,22 @@ const ACTIVITY: Record<string, { label: string; needsTime: boolean; canSchedule:
 };
 
 function useUniPartnerships(enabled: boolean) {
-  const [rows, setRows] = useState<UniPartnership[] | null>(null);
+  const ck = enabled ? 'university_partnerships' : null; // page cache: shown at once on return, refreshed quietly
+  const [rows, setRows] = useCached<UniPartnership[] | null>(ck, null);
   useEffect(() => {
     if (!supabase || !enabled) return;
     const sb = supabase;
     let alive = true;
-    const load = () => void sb.from('university_partnerships').select('*').order('updated_at', { ascending: false }).limit(2000)
-      .then(({ data }) => alive && setRows((data ?? []) as UniPartnership[]));
-    load();
+    const load = (quiet = false) => {
+      const call = sb.from('university_partnerships').select('*').order('updated_at', { ascending: false }).limit(2000)
+        .then(({ data }) => { if (alive) setRows((data ?? []) as UniPartnership[]); });
+      void (quiet ? trackRefresh(call) : call);
+    };
+    load(hasCached(ck));
     const ch = sb.channel(`uni-partnerships-${Math.random().toString(36).slice(2, 8)}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'university_partnerships' }, load).subscribe();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'university_partnerships' }, () => load()).subscribe();
     return () => { alive = false; void sb.removeChannel(ch); };
-  }, [enabled]);
+  }, [enabled, ck, setRows]);
   return rows;
 }
 

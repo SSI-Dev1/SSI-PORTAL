@@ -26,6 +26,7 @@ import { supabase } from '../auth/auth';
 import { useToast } from '../components/feedback';
 import { prepareUpload } from '../lib/files';
 import { cacheClear, cacheGet, cacheSet } from '../lib/cache';
+import { clearPageCache } from '../lib/pageCache';
 
 type Without<T, K extends keyof T> = Omit<T, K>;
 export type CreateApplicationResult =
@@ -310,10 +311,12 @@ function useStoreValue() {
       savedCatalogue.current = null;
       setDb(emptyDB());
       if (status === 'signed-out') void cacheClear(); // nothing stays in the browser after sign-out
+      if (status === 'signed-out') clearPageCache();
       return;
     }
     if (loadedFor.current !== userId) {
       loadedFor.current = userId;
+      clearPageCache(); // another account: never show the previous user's pages
       catVersion.current = null;
       savedCatalogue.current = null;
       setDb(emptyDB());

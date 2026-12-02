@@ -3,6 +3,7 @@
 // rules. Realtime events only mean "something changed"; the numbers are always re-read.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../auth/auth';
+import { hasCached, trackRefresh, useCached } from './pageCache';
 import type { Tone } from './utils';
 
 export type TrackingKind = 'offer' | 'current' | 'fee' | 'visa' | 'stage';
@@ -216,24 +217,28 @@ const missing = (e: string) => (/does not exist|schema cache|Could not find the 
 
 /** One dashboard call (stats + one page). Re-reads on realtime changes, keeping the previous numbers on screen meanwhile. */
 function useDashboardCall<T>(fn: string, filters: RecordFilters, page: number, perPage: number) {
-  const [data, setData] = useState<T | null>(null);
+  const key = JSON.stringify(cleanFilters(filters));
+  // Kept per filters + page: going back to this page shows the last result at once and refreshes quietly.
+  const ck = demoApi ? null : `${fn}:${key}:${page}:${perPage}`;
+  const [data, setData] = useCached<T | null>(ck, null, true);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const key = JSON.stringify(cleanFilters(filters));
   const seq = useRef(0);
   const load = useCallback(async () => {
     const n = ++seq.current;
-    setLoading(true);
-    const r = await rpc<T>(fn, { f: JSON.parse(key), p_offset: (page - 1) * perPage, p_limit: perPage });
+    const had = hasCached(ck);
+    if (!had) setLoading(true);
+    const call = rpc<T>(fn, { f: JSON.parse(key), p_offset: (page - 1) * perPage, p_limit: perPage });
+    const r = await (had ? trackRefresh(call) : call);
     if (n !== seq.current) return; // a newer request replaced this one
     setLoading(false);
     if (!r.ok) { setError(missing(r.error)); return; }
     setError('');
     setData(r.data);
-  }, [fn, key, page, perPage]);
+  }, [fn, key, page, perPage, ck, setData]);
   useEffect(() => { void load(); }, [load]);
   useRealtimeBump(LIVE_TABLES, () => void load());
-  return { data, error, loading, reload: load };
+  return { data, error, loading: loading && !hasCached(ck), reload: load };
 }
 
 export const useApplicationDashboard = (f: RecordFilters, page: number, perPage = 10) =>
@@ -242,11 +247,12 @@ export const useStudentDashboard = (f: RecordFilters, page: number, perPage = 10
   useDashboardCall<StudentDashboard>('student_dashboard', f, page, perPage);
 
 export function useFilterOptions() {
-  const [opts, setOpts] = useState<FilterOptions | null>(null);
+  const [opts, setOpts] = useCached<FilterOptions | null>(demoApi ? null : 'application_filter_options', null);
   const load = useCallback(async () => {
-    const r = await rpc<FilterOptions>('application_filter_options', {});
+    const call = rpc<FilterOptions>('application_filter_options', {});
+    const r = await (hasCached('application_filter_options') ? trackRefresh(call) : call);
     if (r.ok && r.data) setOpts(r.data);
-  }, []);
+  }, [setOpts]);
   useEffect(() => { void load(); }, [load]);
   useRealtimeBump(['application_priorities'], () => void load());
   return { opts, reload: load };

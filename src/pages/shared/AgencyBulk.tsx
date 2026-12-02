@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { History, UserCog } from 'lucide-react';
 import { Alert, Badge, Button, Checkbox, Field, Input, Modal, Segmented, SelectMenu } from '../../components/ui';
 import { useToast } from '../../components/feedback';
+import { hasCached, trackRefresh, useCached } from '../../lib/pageCache';
 import { supabase } from '../../auth/auth';
 import { AGENCY_TYPE, CONTACT, fmtWhen, rpc, typeKey, type AgencyType, type AgencyTypeFilter, type ContactStatus } from '../../lib/agencies';
 
@@ -385,15 +386,19 @@ export const PORTAL: Record<PortalStatus, { label: string; tone: 'slate' | 'ambe
 /** Server-calculated status per partner and the Onboarded KPI, re-read on any agency, partner or account change. */
 function useLive<T>(fn: string, enabled: boolean, map: (d: unknown) => T, args?: Record<string, unknown>, tables: string[] = ['agency_prospects', 'partners', 'profiles']): T | null {
   const key = JSON.stringify(args ?? {});
-  const [v, setV] = useState<T | null>(null);
+  const ck = enabled ? `${fn}:${key}` : null; // page cache: shown at once on return, refreshed quietly
+  const [v, setV] = useCached<T | null>(ck, null);
   useEffect(() => {
     if (!supabase || !enabled) return;
     const sb = supabase;
     let alive = true;
     let t: ReturnType<typeof setTimeout> | undefined;
-    const load = () => void sb.rpc(fn, args).then(({ data, error }) => alive && !error && setV(map(data)));
-    const soon = () => { clearTimeout(t); t = setTimeout(load, 300); };
-    load();
+    const load = (quiet = false) => {
+      const call = sb.rpc(fn, args).then(({ data, error }) => { if (alive && !error) setV(map(data)); });
+      void (quiet ? trackRefresh(call) : call);
+    };
+    const soon = () => { clearTimeout(t); t = setTimeout(() => load(), 300); };
+    load(hasCached(ck));
     const ch = sb.channel(`${fn}-${Math.random().toString(36).slice(2, 8)}`);
     for (const table of tables) ch.on('postgres_changes', { event: '*', schema: 'public', table }, soon);
     ch.subscribe();

@@ -3,6 +3,7 @@
 // managers see all) and written only through the database functions / agency-proposal function.
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { supabase } from '../auth/auth';
+import { hasCached, trackRefresh, useCached } from './pageCache';
 import { serverMessage } from '../data/hr';
 import { canManageRegistrations } from '../auth/roles';
 import type { Session } from '../data/types';
@@ -157,7 +158,9 @@ const emptyAgencyData = (): AgencyData => ({ agencies: [], proposals: [], mous: 
 /** All agency data the signed-in user may see, kept live through realtime. */
 export function useAgencyData(enabled = true) {
   const demo = useContext(AgencyDemo);
-  const [data, setData] = useState<AgencyData | null>(demo);
+  // Page cache: re-opening Agencies shows the last data at once and refreshes quietly.
+  const ck = demo || !enabled ? null : 'agencies:data';
+  const [data, setData] = useCached<AgencyData | null>(ck, demo);
   const [error, setError] = useState<string | null>(null);
   const dataRef = useRef<AgencyData | null>(demo);
   dataRef.current = data;
@@ -210,9 +213,9 @@ export function useAgencyData(enabled = true) {
       activities: byTable.has('agency_activities') ? ((byTable.get('agency_activities')!.data ?? []) as AgencyActivity[]) : prev.activities,
       registrations,
     });
-  }, [enabled, demo]);
+  }, [enabled, demo, setData]);
   useEffect(() => {
-    void load();
+    void (hasCached(ck) ? trackRefresh(load()) : load());
     if (!supabase || !enabled || demo) return;
     const sb = supabase;
     let t: ReturnType<typeof setTimeout> | undefined;
@@ -372,7 +375,8 @@ export const LI_ACTIVITY: Record<string, string> = {
 
 export function useLinkedIn(enabled = true) {
   const demo = useContext(AgencyDemo)?.demoLinkedIn;
-  const [rows, setRows] = useState<LinkedInProspect[] | null>(demo ?? null);
+  const lk = demo || !enabled ? null : 'linkedin:rows';
+  const [rows, setRows] = useCached<LinkedInProspect[] | null>(lk, demo ?? null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     if (demo) { setRows(demo); return; }
@@ -393,9 +397,9 @@ export function useLinkedIn(enabled = true) {
     const e = res.error;
     if (e) { setError(/linkedin_prospects/.test(e.message) ? 'Run migration 0039 to enable LinkedIn Outreach.' : 'Prospects could not be loaded.'); setRows((r) => r ?? []); return; }
     setError(null); setRows((res.data ?? []) as LinkedInProspect[]);
-  }, [enabled, demo]);
+  }, [enabled, demo, setRows]);
   useEffect(() => {
-    void load();
+    void (hasCached(lk) ? trackRefresh(load()) : load());
     if (!supabase || !enabled || demo) return;
     const sb = supabase;
     let t: ReturnType<typeof setTimeout> | undefined;

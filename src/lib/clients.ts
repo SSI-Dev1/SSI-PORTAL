@@ -1,6 +1,7 @@
 // Partner Success (0047): the onboarded client directory (read-only), My Clients (Sub Officer = me,
 // decided by the server from the session) and relationship activities on own clients.
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { hasCached, trackRefresh, useCached } from './pageCache';
 import { supabase } from '../auth/auth';
 import type { Session } from '../data/types';
 import { rpc } from './agencies';
@@ -36,12 +37,14 @@ export function partnerSuccessFocused(s: Session | null) {
 export const ClientsDemo = createContext<{ directory: DirectoryClient[]; mine: MyClient[]; activities: ClientActivity[]; portfolio: Portfolio } | null>(null);
 export interface Portfolio { mine: Record<string, number>; team: Record<string, number> & { by_sub?: { name: string; agencies: number; applications: number; offers: number }[] }; today: { applications: number; offers: number; agencies: number } }
 
-function useLive<T>(load: () => Promise<T>, tables: string[], initial: T | null) {
-  const [data, setData] = useState<T | null>(initial);
+/** `key` names the data for the page cache: re-opening the page shows it at once while it refreshes quietly. */
+function useLive<T>(key: string, load: () => Promise<T>, tables: string[], initial: T | null) {
+  const ck = initial ? null : key;
+  const [data, setData] = useCached<T | null>(ck, initial);
   const [error, setError] = useState<string | null>(null);
   const run = useCallback(async () => {
-    try { setData(await load()); setError(null); } catch (e) { setError((e as Error).message); }
-  }, [load]);
+    try { setData(await (hasCached(ck) ? trackRefresh(load()) : load())); setError(null); } catch (e) { setError((e as Error).message); }
+  }, [load, ck, setData]);
   useEffect(() => {
     void run();
     if (!supabase || initial) return;
@@ -69,12 +72,12 @@ const LIVE = ['partners', 'application_attribution', 'client_activities', 'appli
 export function useClientDirectory() {
   const demo = useContext(ClientsDemo);
   const load = useCallback(async () => (demo ? demo.directory : call<DirectoryClient[]>('onboarded_client_directory')), [demo]);
-  return useLive(load, LIVE, demo?.directory ?? null);
+  return useLive('clients:directory', load, LIVE, demo?.directory ?? null);
 }
 export function useMyClients() {
   const demo = useContext(ClientsDemo);
   const load = useCallback(async () => (demo ? demo.mine : call<MyClient[]>('my_clients')), [demo]);
-  return useLive(load, LIVE, demo?.mine ?? null);
+  return useLive('clients:mine', load, LIVE, demo?.mine ?? null);
 }
 export function usePortfolio() {
   const demo = useContext(ClientsDemo);
@@ -83,7 +86,7 @@ export function usePortfolio() {
     const [p, d] = await Promise.all([call<{ mine: Record<string, number>; team: Portfolio['team'] }>('portfolio_performance', {}), call<Portfolio['today']>('portfolio_day', {})]);
     return { mine: p?.mine ?? {}, team: p?.team ?? {}, today: d } as Portfolio;
   }, [demo]);
-  return useLive(load, LIVE, demo?.portfolio ?? null);
+  return useLive('clients:portfolio', load, LIVE, demo?.portfolio ?? null);
 }
 export function useClientActivities(key?: string) {
   const demo = useContext(ClientsDemo);
@@ -96,5 +99,5 @@ export function useClientActivities(key?: string) {
     if (error) throw new Error(/client_activities/.test(error.message) ? 'Run migration 0047 to enable client activities.' : 'Activities could not be loaded.');
     return (data ?? []) as ClientActivity[];
   }, [demo, key]);
-  return useLive(load, ['client_activities'], demo ? demo.activities.filter((a) => !key || a.client_key === key) : null);
+  return useLive(`clients:activities:${key ?? ''}`, load, ['client_activities'], demo ? demo.activities.filter((a) => !key || a.client_key === key) : null);
 }

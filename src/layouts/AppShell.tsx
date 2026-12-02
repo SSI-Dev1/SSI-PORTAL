@@ -14,6 +14,7 @@ import { useScoped, useStore } from '../store/store';
 import { ThemeMenu } from '../components/ThemeSwitcher';
 import { useAuth } from '../auth/AuthProvider';
 import { cn, countryFlag, fullName, matches, timeAgo, updateStatus } from '../lib/utils';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 
 export default function AppShell() {
   const { session, loading, loadError, retryLoad } = useStore();
@@ -158,7 +159,9 @@ export default function AppShell() {
               />
             </Card>
           ) : canOpenPath(session, location.pathname.split('/').slice(2).join('/')) ? (
-            <Outlet />
+            <ErrorBoundary>
+              <Outlet />
+            </ErrorBoundary>
           ) : (
             // Direct URLs to modules this account may not use (the database returns no data anyway).
             <Card>

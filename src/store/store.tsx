@@ -25,6 +25,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { supabase } from '../auth/auth';
 import { useToast } from '../components/feedback';
 import { prepareUpload } from '../lib/files';
+import { cacheClear, cacheGet, cacheSet } from '../lib/cache';
 
 type Without<T, K extends keyof T> = Omit<T, K>;
 export type CreateApplicationResult =
@@ -162,6 +163,20 @@ function useStoreValue() {
       if (res.error) return res;
       return { data: ((res.data ?? []) as Row[]).filter((r) => r.kind !== 'assignment'), error: null };
     };
+    // The catalogue is larger than one server page (1000 rows): read it page by page, in a stable order.
+    const paged = (table: string, cols: string) => async () => {
+      const out: Row[] = [];
+      for (let from = 0; ; from += 1000) {
+        const res = await sb.from(table).select(cols).order('id').range(from, from + 999);
+        if (res.error) return res;
+        const page = (res.data ?? []) as unknown as Row[];
+        out.push(...page);
+        if (page.length < 1000) break;
+      }
+      return { data: out, error: null };
+    };
+    f.courses = paged('courses', COURSE_LIST_COLUMNS);
+    f.courseIntakes = paged('course_intakes', '*');
     f.activities = () => sb.from('activities').select('*').order('at', { ascending: false }).limit(80);
     f.notifications = () => sb.from('notifications').select('id, created_at, kind, title, body, link, read_at').order('created_at', { ascending: false }).limit(50);
     f.staff = () => sb.rpc('staff_directory');
@@ -176,10 +191,17 @@ function useStoreValue() {
     [internal],
   );
 
-  /** (Re)loads the given collections — or everything — from the server. */
+  /** Re-checks the catalogue: downloads it only when its version changed (0086). Set by the effect below. */
+  const syncCatalogueRef = useRef<(force?: boolean) => Promise<boolean>>(async () => true);
+  /** (Re)loads the given collections — or the working data plus a catalogue check — from the server.
+   *  Collections whose rows did not change keep their old arrays, so screens do not re-render. */
   const load = useCallback(
     async (only?: string[], first = false): Promise<boolean> => {
       if (!fetchers || status !== 'signed-in' || !realSession) return false;
+      if (!only) {
+        const [a, b] = await Promise.all([load(keysFor().filter((k) => !BACKGROUND_KEYS.includes(k)), first), syncCatalogueRef.current()]);
+        return a && b;
+      }
       const keys = keysFor(only);
       if (!keys.length) return true;
       let results: { data: unknown; error: unknown }[] | null = null;
@@ -190,17 +212,21 @@ function useStoreValue() {
       }
       if (!results || results.some((r) => r.error)) {
         if (first) setLoadError(true);
-        else if (!only) toast.error('Could not load data', 'Check your connection. The page will refresh when the connection is back.');
         setLoading(false);
         return false;
       }
       if (first) setLoadError(false);
+      const fresh = keys.map((_, i) => ((results[i].data ?? []) as Row[]).map((r) => fromRow(r)));
       setDb((d) => {
-        const next = only ? { ...d } : emptyDB();
+        let changed = false;
+        const next = { ...d } as unknown as Record<string, unknown[]>;
         keys.forEach((k, i) => {
-          (next as unknown as Record<string, unknown[]>)[k] = ((results[i].data ?? []) as Row[]).map((r) => fromRow(r));
+          const prev = next[k];
+          if (prev && prev.length === fresh[i].length && JSON.stringify(prev) === JSON.stringify(fresh[i])) return;
+          next[k] = fresh[i];
+          changed = true;
         });
-        return next;
+        return changed ? (next as unknown as DB) : d;
       });
       setLoading(false);
       return true;
@@ -208,24 +234,88 @@ function useStoreValue() {
     [fetchers, status, realSession, keysFor, toast],
   );
 
-  /** First load: everything the screens need, then the big catalogue in the background. */
+  /** First load. With data saved from the last visit the screens open at once and are refreshed in the
+   *  background; otherwise the working data loads first and the catalogue follows. */
   const firstLoad = useCallback(async () => {
-    setLoading(true);
     setLoadError(false);
     const core = keysFor().filter((k) => !BACKGROUND_KEYS.includes(k));
-    if (await load(core, true)) void load(BACKGROUND_KEYS);
-  }, [keysFor, load]);
+    const cached = userId ? await cacheGet<Partial<DB>>(`${userId}:core`) : null;
+    if (cached && core.every((k) => Array.isArray((cached as Record<string, unknown>)[k]))) {
+      setDb((d) => ({ ...d, ...cached }));
+      setLoading(false);
+      void load(core).then((ok) => { if (!ok) toast.error('Showing saved data', 'Could not refresh from the server. It will retry automatically.'); });
+      void syncCatalogueRef.current();
+      return;
+    }
+    setLoading(true);
+    if (await load(core, true)) void syncCatalogueRef.current();
+  }, [keysFor, load, userId, toast]);
+
+  // Catalogue: kept in the browser with its version; downloaded again only when the version changes.
+  const catVersion = useRef<string | null>(null);
+  const catBusy = useRef<Promise<boolean> | null>(null);
+  syncCatalogueRef.current = async (force = false) => {
+    if (catBusy.current) return catBusy.current;
+    const run = (async () => {
+      if (!supabase || !userId) return false;
+      const { data: v, error } = await supabase.rpc('catalogue_version');
+      const version = error || v == null ? null : String(v);
+      if (version && !force && version === catVersion.current) return true;
+      if (version && !force && catVersion.current === null) {
+        const saved = await cacheGet<{ version: string; data: Partial<DB> }>(`${userId}:catalogue`);
+        if (saved?.version === version) {
+          setDb((d) => ({ ...d, ...saved.data }));
+          catVersion.current = version;
+          return true;
+        }
+      }
+      const ok = await load(BACKGROUND_KEYS);
+      if (ok && version) catVersion.current = version;
+      if (ok && !version) catVersion.current = null; // version check unavailable: plain reload next time
+      return ok;
+    })();
+    catBusy.current = run;
+    try {
+      return await run;
+    } finally {
+      catBusy.current = null;
+    }
+  };
+
+  // Save what is on screen for the next visit (per user; cleared on sign-out).
+  const savedCatalogue = useRef<string | null>(null);
+  useEffect(() => {
+    if (status !== 'signed-in' || !userId || loading || loadError) return;
+    const t = window.setTimeout(() => {
+      const d = db as unknown as Record<string, unknown>;
+      const core: Record<string, unknown> = {};
+      keysFor().filter((k) => !BACKGROUND_KEYS.includes(k)).forEach((k) => (core[k] = d[k]));
+      void cacheSet(`${userId}:core`, core);
+      if (catVersion.current && savedCatalogue.current !== catVersion.current) {
+        savedCatalogue.current = catVersion.current;
+        const cat: Record<string, unknown> = {};
+        BACKGROUND_KEYS.forEach((k) => (cat[k] = d[k]));
+        void cacheSet(`${userId}:catalogue`, { version: catVersion.current, data: cat });
+      }
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [db, status, userId, loading, loadError, keysFor]);
 
   // Initial load, and re-sync when the tab regains focus (picks up other users' changes).
   const loadedFor = useRef<string | null>(null);
   useEffect(() => {
     if (status !== 'signed-in' || !userId) {
       loadedFor.current = null;
+      catVersion.current = null;
+      savedCatalogue.current = null;
       setDb(emptyDB());
+      if (status === 'signed-out') void cacheClear(); // nothing stays in the browser after sign-out
       return;
     }
     if (loadedFor.current !== userId) {
       loadedFor.current = userId;
+      catVersion.current = null;
+      savedCatalogue.current = null;
       setDb(emptyDB());
       void firstLoad();
     }
@@ -235,7 +325,7 @@ function useStoreValue() {
     let hiddenAt = 0;
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
-      if (hiddenAt && Date.now() - hiddenAt >= 60_000) void load(keysFor().filter((k) => !BACKGROUND_KEYS.includes(k)));
+      if (hiddenAt && Date.now() - hiddenAt >= 60_000) void load();
       hiddenAt = 0;
     };
     const onOnline = () => void load();
@@ -261,12 +351,14 @@ function useStoreValue() {
     const sb = supabase;
     const pending = new Set<string>();
     let timer = 0;
-    let wasLive = false;
+    const seen = new Set<string>();
     let accessTimer = 0;
     const flush = () => {
       const tables = [...pending];
       pending.clear();
-      void loadRef.current(tables);
+      const work = tables.filter((t) => !BACKGROUND_KEYS.includes(t));
+      if (work.length) void loadRef.current(work);
+      if (tables.length > work.length) void syncCatalogueRef.current(); // downloads only if the version moved
     };
     const queue = (t: string) => {
       pending.add(t);
@@ -328,9 +420,13 @@ function useStoreValue() {
       });
       ch.subscribe((s) => {
         if (s === 'SUBSCRIBED') {
-          if (state[table] === 'down' || wasLive) void loadRef.current([table === 'profiles' ? 'staff' : table].filter((t) => t !== 'staff' || internal));
+          // Re-sync only a table whose channel reconnected (not every table on the first subscribe).
+          if (state[table] === 'down' || seen.has(table)) {
+            const key = table === 'profiles' ? 'staff' : (Object.keys(TABLES) as TableKey[]).find((k) => TABLES[k] === table) ?? table;
+            if (key !== 'staff' || internal) queue(key);
+          }
           state[table] = 'ok';
-          wasLive = true;
+          seen.add(table);
         } else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT' || s === 'CLOSED') {
           state[table] = 'down'; // supabase-js retries automatically
         }

@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { ErrorBoundary, installChunkReload } from './components/ErrorBoundary';
 // Fonts are self-hosted (no third-party requests that would expose users' IP addresses).
 import '@fontsource/lexend/300.css';
 import '@fontsource/lexend/400.css';
@@ -15,9 +16,12 @@ import '@fontsource/plus-jakarta-sans/800.css';
 import './index.css';
 
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+installChunkReload();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary fullPage>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

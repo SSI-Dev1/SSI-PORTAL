@@ -164,15 +164,21 @@ function useHRValue() {
       const keys = only ?? (Object.keys(fetchers) as Key[]);
       const results = await Promise.all(keys.map((k) => fetchers[k]()));
       setData((d) => {
-        const next = { ...d };
+        // Collections that did not change keep their old arrays, so screens do not re-render every minute.
+        let changed = false;
+        const next = { ...d } as unknown as Record<string, unknown[]>;
         keys.forEach((k, i) => {
           if (results[i].error) {
             console.warn('[hr] could not load', k);
             return;
           }
-          (next as unknown as Record<string, unknown[]>)[k] = ((results[i].data ?? []) as Row[]).map((r) => fromRow(r));
+          const fresh = ((results[i].data ?? []) as Row[]).map((r) => fromRow(r));
+          const prev = next[k];
+          if (prev && prev.length === fresh.length && JSON.stringify(prev) === JSON.stringify(fresh)) return;
+          next[k] = fresh;
+          changed = true;
         });
-        return next;
+        return changed ? (next as unknown as typeof d) : d;
       });
       setReady(true);
     },

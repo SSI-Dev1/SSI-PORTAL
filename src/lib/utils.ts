@@ -42,7 +42,10 @@ export const money = (n: number, currency = 'USD') =>
 export const fileSize = (bytes: number) =>
   bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
-export const toDateInput = (iso?: string) => (iso ? new Date(iso).toISOString().slice(0, 10) : '');
+export const toDateInput = (iso?: string) => {
+  const d = iso ? new Date(iso) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : ''; // a bad stored date must not crash a form
+};
 export const fromDateInput = (v: string, hour = 9) => {
   const d = new Date(v + 'T00:00:00');
   d.setHours(hour);

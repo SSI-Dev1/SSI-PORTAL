@@ -178,7 +178,8 @@ export const TRACKING_TONE: Record<TrackingKind, Record<string, Tone>> = {
   visa: { cas_waiting: 'slate', acceptance_waiting: 'slate', cas_processing: 'blue', cas_received: 'teal', processing: 'blue', submitted: 'navy', received: 'green', rejected: 'red', resubmission: 'amber' },
   stage: { submitted: 'green', pending: 'amber', on_hold: 'navy', dropped: 'red' },
 };
-export const trackingLabel = (k: TrackingKind, code: string | null | undefined) => (code ? TRACKING_LABELS[k][code] ?? code : null);
+// Unknown kinds or codes fall back to the raw value (never crash a screen on a new field).
+export const trackingLabel = (k: TrackingKind, code: string | null | undefined) => (code ? TRACKING_LABELS[k]?.[code] ?? code : null);
 
 export const priorityLabel = (opts: FilterOptions | null, code: string | null | undefined) =>
   code ? opts?.priorities.find((p) => p.code === code)?.label ?? code : 'Not set';

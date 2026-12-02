@@ -13,7 +13,7 @@ import { SOURCE_LABEL, openApplicationFile, useApplicationFiles, type AppFile, t
 
 export const DOCUMENT_TYPES = [...DOC_TYPES, 'Other'] as const;
 
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 /** Optional documents: drop or browse files, then give each a type, a name and (optionally) a description. */
 export function OptionalDocumentsPicker({ value, onChange, max = 10, hint, compact }: {

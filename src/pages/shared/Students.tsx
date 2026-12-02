@@ -151,7 +151,7 @@ export default function Students() {
         <BreakdownCard title="Fee Payment Status" base={base} onPick={(k) => drill('fee', k, 'Fee Payment Status')} active={pick?.k === 'fee' ? pick.v : undefined} items={[
           { key: 'initial_paid', label: 'Deposit Paid', value: st?.fee.initial_paid ?? 0, color: 'blue' },
           { key: 'full_paid', label: 'Full Fee Paid', value: st?.fee.full_paid ?? 0, color: 'green' },
-        ]} footnote={base ? `Bars show the share of the ${base.toLocaleString()} applications in view. Click a figure to filter the Students list below.` : undefined} />
+        ]} footnote={base ? `Bars show the share of the ${base.toLocaleString('en-IN')} applications in view. Click a figure to filter the Students list below.` : undefined} />
         <BreakdownCard title="Visa Status" base={base} onPick={(k) => drill('visa', k, 'Visa Status')} active={pick?.k === 'visa' ? pick.v : undefined} items={[
           ...(['cas_waiting', 'acceptance_waiting', 'cas_processing', 'cas_received'] as const)
             .filter((k) => (st?.visa as Record<string, number> | undefined)?.[k])
@@ -168,7 +168,7 @@ export default function Students() {
       <Card>
         <div className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center">
           <h2 className="flex items-center gap-2 font-display text-base font-semibold text-heading">
-            <Users className="h-4 w-4 text-rust" /> Students {d && <span className="text-ink-mute">({d.total_students.toLocaleString()})</span>}
+            <Users className="h-4 w-4 text-rust" /> Students {d && <span className="text-ink-mute">({d.total_students.toLocaleString('en-IN')})</span>}
           </h2>
           {pick && <button type="button" onClick={() => { setPick(null); fl.setPage(1); }}
             className="inline-flex items-center gap-1.5 rounded-full border border-brand-300 bg-brand-50/50 px-3 py-1 text-xs font-semibold text-rust hover:bg-brand-50 dark:bg-brand-500/10">

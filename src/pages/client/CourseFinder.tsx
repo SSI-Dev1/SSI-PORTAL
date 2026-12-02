@@ -134,8 +134,8 @@ export default function CourseFinder() {
                 {intakeLabels.map((i) => <option key={i}>{i}</option>)}
               </Select>
             </Field>
-            <Field label={`Max tuition: ${f.maxTuition >= feeCap ? 'Any' : f.maxTuition.toLocaleString()}`}>
-              <Slider min={1000} max={feeCap} step={500} value={Math.min(f.maxTuition, feeCap)} onValueChange={(v) => set('maxTuition', v >= feeCap ? Infinity : v)} label="Maximum tuition" format={(v) => (v >= feeCap ? 'Any' : v.toLocaleString())} />
+            <Field label={`Max tuition: ${f.maxTuition >= feeCap ? 'Any' : f.maxTuition.toLocaleString('en-IN')}`}>
+              <Slider min={1000} max={feeCap} step={500} value={Math.min(f.maxTuition, feeCap)} onValueChange={(v) => set('maxTuition', v >= feeCap ? Infinity : v)} label="Maximum tuition" format={(v) => (v >= feeCap ? 'Any' : v.toLocaleString('en-IN'))} />
             </Field>
           </div>
         </Card>

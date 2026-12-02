@@ -234,7 +234,7 @@ export default function CourseSearch() {
               <Button variant="secondary" icon={SlidersHorizontal} onClick={() => setPanelOpen((o) => !o)} aria-expanded={panelOpen}>{panelOpen ? 'Hide filters' : 'Show filters'}</Button>
             )}
             <a href="#course-results" onClick={(e) => { e.preventDefault(); document.getElementById('course-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} className="rounded-lg px-2 py-1 text-sm font-semibold text-rust hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300">
-              {(result?.total ?? 0).toLocaleString()} result{result?.total === 1 ? '' : 's'}
+              {(result?.total ?? 0).toLocaleString('en-IN')} result{result?.total === 1 ? '' : 's'}
             </a>
             <Badge tone={chips.length ? 'orange' : 'slate'}>{chips.length} active filter{chips.length === 1 ? '' : 's'}</Badge>
             <Button variant="ghost" icon={RotateCcw} disabled={!chips.length} onClick={clearAll}>Clear All Filters</Button>
@@ -266,7 +266,7 @@ export default function CourseSearch() {
 
       <div id="course-results" className="mb-3 flex scroll-mt-24 flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-ink-soft" role="status">
-          {searching && !result ? 'Searching…' : <><b className="text-heading">{(result?.total ?? 0).toLocaleString()}</b> course{result?.total === 1 ? '' : 's'} found</>}
+          {searching && !result ? 'Searching…' : <><b className="text-heading">{(result?.total ?? 0).toLocaleString('en-IN')}</b> course{result?.total === 1 ? '' : 's'} found</>}
           {searching && result && <Loader2 className="ml-2 inline h-3.5 w-3.5 animate-spin text-rust" aria-hidden />}
         </p>
         <div className="flex items-center gap-2 text-sm">
@@ -299,7 +299,7 @@ export default function CourseSearch() {
 
       {/* Phones and tablets: filters in their own dialog */}
       <Modal open={!isDesktop && mobileOpen} onClose={() => setMobileOpen(false)} size="wide" title="Filters" subtitle={`${chips.length} active`}
-        footer={<><Button variant="ghost" icon={RotateCcw} disabled={!chips.length} onClick={clearAll} className="mr-auto">Clear All</Button><Button onClick={() => setMobileOpen(false)}>Show {(result?.total ?? 0).toLocaleString()} courses</Button></>}>
+        footer={<><Button variant="ghost" icon={RotateCcw} disabled={!chips.length} onClick={clearAll} className="mr-auto">Clear All</Button><Button onClick={() => setMobileOpen(false)}>Show {(result?.total ?? 0).toLocaleString('en-IN')} courses</Button></>}>
         <div className="-mx-6 -my-5">{panel}</div>
       </Modal>
 
@@ -408,8 +408,8 @@ function FilterPanel({ f, facets, patch, toggle, rangeCurrency, canManage }: {
             <div className="mb-1.5 text-[13px] font-medium text-heading">Tuition Fee Range{rangeCurrency ? ` (${rangeCurrency})` : ''}</div>
             {rangeCurrency ? (
               <div className="grid grid-cols-2 gap-2">
-                <Input type="number" min={0} value={f.tuition_min} onChange={(e) => patch({ tuition_min: e.target.value })} placeholder={range ? `From ${range.min.toLocaleString()}` : 'From'} aria-label="Minimum tuition" />
-                <Input type="number" min={0} value={f.tuition_max} onChange={(e) => patch({ tuition_max: e.target.value })} placeholder={range ? `To ${range.max.toLocaleString()}` : 'To'} aria-label="Maximum tuition" />
+                <Input type="number" min={0} value={f.tuition_min} onChange={(e) => patch({ tuition_min: e.target.value })} placeholder={range ? `From ${range.min.toLocaleString('en-IN')}` : 'From'} aria-label="Minimum tuition" />
+                <Input type="number" min={0} value={f.tuition_max} onChange={(e) => patch({ tuition_max: e.target.value })} placeholder={range ? `To ${range.max.toLocaleString('en-IN')}` : 'To'} aria-label="Maximum tuition" />
               </div>
             ) : <p className="text-xs text-ink-mute">Select one currency to set a range. Fees are never converted.</p>}
           </div>
@@ -418,7 +418,7 @@ function FilterPanel({ f, facets, patch, toggle, rangeCurrency, canManage }: {
           {anyScholarshipAmount && (
             <Field label={`Scholarship Amount at least${rangeCurrency ? ` (${rangeCurrency})` : ''}`}>
               {rangeCurrency ? (
-                <Input type="number" min={0} value={f.scholarship_min} onChange={(e) => patch({ scholarship_min: e.target.value })} placeholder={scholarshipMax != null ? `Up to ${scholarshipMax.toLocaleString()} on record` : 'Amount'} />
+                <Input type="number" min={0} value={f.scholarship_min} onChange={(e) => patch({ scholarship_min: e.target.value })} placeholder={scholarshipMax != null ? `Up to ${scholarshipMax.toLocaleString('en-IN')} on record` : 'Amount'} />
               ) : <p className="text-xs text-ink-mute">Select one currency first.</p>}
             </Field>
           )}

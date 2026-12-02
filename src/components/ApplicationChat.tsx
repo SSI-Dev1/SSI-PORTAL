@@ -38,8 +38,8 @@ const errorText = (e: unknown) => {
 };
 const denied = (e: unknown) => (e as { message?: string })?.message?.includes('CHAT_DENIED');
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 const roleLabel = (r: string) => ROLE_LABEL[r as UserRole] ?? r;
 
 export default function ApplicationChat({ applicationId }: { applicationId: string }) {
@@ -323,7 +323,7 @@ export default function ApplicationChat({ applicationId }: { applicationId: stri
                     )}
                     {m.file && <AttachmentCard file={m.file} studentName={ctx?.student} appRef={ctx?.ref} className={cn('mt-1 w-full min-w-[240px] sm:min-w-[340px]', m.internal && 'ring-1 ring-violet-200')} />}
                     <div className="mt-1 flex items-center gap-1 text-[10.5px] text-ink-mute">
-                      <time dateTime={m.createdAt} title={new Date(m.createdAt).toLocaleString()}>{time(m.createdAt)}</time>
+                      <time dateTime={m.createdAt} title={new Date(m.createdAt).toLocaleString('en-IN')}>{time(m.createdAt)}</time>
                       {mine && (
                         <Tooltip content={seen.length ? `Seen by ${seen.join(', ')}` : 'Delivered'}>
                           <span className="inline-flex items-center gap-1" aria-label={seen.length ? `Seen by ${seen.join(', ')}` : 'Delivered'}>

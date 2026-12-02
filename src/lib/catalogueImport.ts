@@ -858,7 +858,7 @@ export function previewImport(parsed: ParseResult, current: CurrentCatalogue, ov
         p.invalid.push({ where: `${c.university}: ${c.name}`, reason: 'New course without a tuition fee' });
         continue;
       }
-      p.newCourses.push({ key, label: c.name, sub: `${c.university} · ${c.level}${c.tuition != null ? ` · ${c.currency ?? ''} ${c.tuition.toLocaleString()}` : ''}` });
+      p.newCourses.push({ key, label: c.name, sub: `${c.university} · ${c.level}${c.tuition != null ? ` · ${c.currency ?? ''} ${c.tuition.toLocaleString('en-IN')}` : ''}` });
       for (const i of c.intakes) p.newIntakes.push({ key: `${key}|${i.year}-${i.month}`, label: `${MONTHS[i.month - 1].replace(/^./, (x) => x.toUpperCase())} ${i.year}`, sub: c.name });
       continue;
     }

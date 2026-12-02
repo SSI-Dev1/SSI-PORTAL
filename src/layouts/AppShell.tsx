@@ -17,6 +17,9 @@ import { cn, countryFlag, fullName, matches, timeAgo, updateStatus } from '../li
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useUpdating } from '../lib/pageCache';
 
+/** ⌘ on Mac / iPad, Ctrl on Windows, Linux and ChromeOS (the shortcut itself accepts both). */
+const SHORTCUT_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent) ? '⌘' : 'Ctrl ';
+
 export default function AppShell() {
   const { session, loading, loadError, retryLoad } = useStore();
   const auth = useAuth();
@@ -303,7 +306,7 @@ function GlobalSearch() {
         aria-label="Global search"
         className="h-10 w-full rounded-xl border border-line bg-canvas/70 pl-10 pr-14 text-sm placeholder:text-ink-mute focus:border-brand focus:bg-surface focus:outline-none focus:ring-4 focus:ring-brand/15"
       />
-      <kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md border border-line bg-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-mute">⌘K</kbd>
+      <kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md border border-line bg-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-mute">{SHORTCUT_KEY}K</kbd>
       {open && q.trim().length >= 2 && (
         <div className="absolute left-0 right-0 top-12 z-40 animate-scale-in overflow-hidden rounded-2xl border border-line bg-surface p-1.5 shadow-lift">
           {results.length === 0 ? (

@@ -76,7 +76,7 @@ export function StatCard({
       </div>
       <div className="mt-3 text-[12.5px] font-medium leading-tight text-ink-soft">{label}</div>
       <div className="mt-1 flex items-end justify-between gap-2">
-        <div className="font-display text-[26px] font-semibold leading-none tracking-tight text-heading">{shown.toLocaleString()}</div>
+        <div className="font-display text-[26px] font-semibold leading-none tracking-tight text-heading">{shown.toLocaleString('en-IN')}</div>
         {spark && (
           <div className="h-8 w-16 shrink-0 opacity-80">
             <ResponsiveContainer width="100%" height="100%">

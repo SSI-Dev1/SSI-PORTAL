@@ -41,7 +41,7 @@ export function StatCard({ icon: Icon, value, label, tone, active, onClick, hint
         TONES[tone], onClick && 'hover:-translate-y-0.5', active ? 'border-rust ring-2 ring-brand/25' : 'border-line')}>
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface/80 shadow-sm sm:h-11 sm:w-11"><Icon className="h-4 w-4 sm:h-5 sm:w-5" /></span>
       <span className="min-w-0 flex-1">
-        <span className="block font-display text-2xl font-semibold leading-tight text-heading tabular-nums">{value === null ? '—' : value.toLocaleString()}</span>
+        <span className="block font-display text-2xl font-semibold leading-tight text-heading tabular-nums">{value === null ? '—' : value.toLocaleString('en-IN')}</span>
         <span className="block text-xs font-medium leading-tight text-ink-soft">{label}</span>
         {sub && <span className="mt-0.5 block text-[11px] leading-tight text-ink-mute">{sub}</span>}
       </span>
@@ -72,7 +72,7 @@ export function BreakdownCard({ title, items, base, onPick, active, footnote }: 
             <>
               <span className="flex items-center justify-between gap-2 text-[13px]">
                 <span className={cn('truncate', active === it.key ? 'font-semibold text-rust' : 'text-ink-soft')}>{it.label}</span>
-                <span className="font-semibold tabular-nums text-heading">{it.value.toLocaleString()}</span>
+                <span className="font-semibold tabular-nums text-heading">{it.value.toLocaleString('en-IN')}</span>
               </span>
               <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-canvas" aria-hidden>
                 <span className={cn('block h-full rounded-full transition-all', BAR[it.color])} style={{ width: `${pct}%` }} />
@@ -113,14 +113,14 @@ export function PrioritySelector({ opts, distribution, value, onChange, unit = '
     <button key={code || 'all'} type="button" role="radio" aria-checked={value === code} onClick={() => onChange(code)}
       className={cn('flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-[13px] font-semibold transition',
         value === code ? 'border-rust bg-brand-50/70 text-rust ring-1 ring-rust dark:bg-brand-500/10' : 'border-line bg-surface text-ink-soft hover:border-brand-200 hover:text-heading')}>
-      {label}<span className={cn('rounded-md px-1.5 text-[11px] tabular-nums', value === code ? 'bg-rust/10' : 'bg-canvas')}>{n.toLocaleString()}</span>
+      {label}<span className={cn('rounded-md px-1.5 text-[11px] tabular-nums', value === code ? 'bg-rust/10' : 'bg-canvas')}>{n.toLocaleString('en-IN')}</span>
     </button>
   );
   return (
     <div className="mb-4">
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <span className="text-xs font-semibold uppercase tracking-wide text-ink-mute">Application priority</span>
-        {all > 0 && <span className="hidden text-[11px] text-ink-mute sm:block">Distribution across {all.toLocaleString()} {unit}</span>}
+        {all > 0 && <span className="hidden text-[11px] text-ink-mute sm:block">Distribution across {all.toLocaleString('en-IN')} {unit}</span>}
       </div>
       <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="radiogroup" aria-label="Application priority">
         {chip('', 'All Applications', all)}

@@ -2,7 +2,22 @@
 // report is downloaded) from the same ReportView the report screen shows — so the screen and the
 // PDF always carry the same figures, timeline, pending work and summary. Works the same on Windows,
 // macOS, Linux, Android and iOS (a file download, not the print dialog).
-import type { ReportView } from './dailyReport';
+import type { ReportTimelineRow, ReportView } from './dailyReport';
+
+
+// Kept here (not imported) so the PDF module stays loadable by node --test without runtime imports.
+const studentRef = (n: number | null | undefined) => (n == null ? null : `STU${String(n).padStart(6, '0')}`);
+/** The record behind a timeline entry, one line: student · Student ID · application · university — course (else the record name). */
+export function timelineRecord(r: ReportTimelineRow): string | null {
+  const student = r.student_name ? [r.student_name, studentRef(r.student_no)].filter(Boolean).join(' · ') : null;
+  const uni = r.university ? `${r.university}${r.course ? ` — ${r.course}` : ''}` : null;
+  const app = r.application_ref ?? (r.application_id && !r.student_name ? `Application ${r.application_id}` : null);
+  const parts = [student, app, uni].filter(Boolean) as string[];
+  if (!parts.length) return r.entity_name ?? null;
+  if (r.entity_name && r.entity_name !== r.student_name && r.record_kind !== 'Student' && r.record_kind !== 'Application') parts.unshift(r.entity_name);
+  return parts.join(' · ');
+}
+
 
 const NAVY = [6, 36, 47] as const;
 const ORANGE = [251, 165, 30] as const;
@@ -148,8 +163,8 @@ export async function buildReportPdf(v: ReportView, logoUrl?: string): Promise<U
     y -= 12;
   }
   for (const r of v.timeline) {
-    const act = wrap(`${r.label}${r.quantity > 1 ? ` x ${r.quantity}` : ''}${r.manual ? ' (manual)' : ''}`, font, 9, aCol - 10);
-    const det = wrap([r.entity_name, r.application_id ? `Application ${r.application_id}` : null, r.from_status || r.to_status ? `${r.from_status ?? '-'} -> ${r.to_status ?? '-'}` : null, r.note]
+    const act = wrap(`${r.label}${r.quantity > 1 ? ` x ${r.quantity}` : ''}${r.manual ? ' (manual)' : ''}${r.activity_option && r.activity_option !== r.label ? ` · ${r.activity_option}` : ''}`, font, 9, aCol - 10);
+    const det = wrap([timelineRecord(r), r.from_status || r.to_status ? `${r.from_status ?? '-'} -> ${r.to_status ?? '-'}` : null, r.details, r.note]
       .filter(Boolean).join(' · ') || '—', font, 9, CW - tCol - aCol - 4);
     const rows = Math.max(act.length, det.length);
     need(rows * 11.5 + 8);

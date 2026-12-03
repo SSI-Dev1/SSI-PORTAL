@@ -1,8 +1,8 @@
 // Assign Task / Escalate from one Student or Application (0059) — one component for both places.
 // The task is a row of the existing task system: it reaches the recipient's My Assigned Tasks, follows
 // the existing progress / completion flow and never changes the record itself (status, Assigned staff,
-// officers). Who can be chosen comes from the server (reporting hierarchy, Application Team delegation,
-// escalation chain) and is checked again when saving.
+// officers). Who can be chosen comes from the server — the role permission matrix (0089): CBO, Senior IRM,
+// Partnership Officer, Partner Success Officers, Application Executives — and is checked again when saving.
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ClipboardList, Send, UserPlus } from 'lucide-react';
 import { Alert, Badge, Button, DatePicker, Field, Input, Modal, Select, SelectMenu, Textarea, type SelectOption } from './ui';
@@ -16,6 +16,10 @@ import { uploadApplicationFile, uploadThreadFile, type PendingFile } from '../li
 type Mode = 'task' | 'escalation';
 type Priority = 'High' | 'Medium' | 'Normal';
 interface Person { id: string; full_name: string; designation: string | null; role: string; kind: 'assign' | 'escalate'; level: number | null; open_tasks: number }
+interface CaseInfo {
+  student_name?: string | null; student_ref?: string | null; application_ref?: string | null; university?: string | null; course?: string | null;
+  responsible_name?: string | null; responsible_status?: string | null; responsible_via?: 'task' | 'escalation' | null;
+}
 interface Form { title: string; description: string; to: string; due: string; priority: Priority; notes: string; reason: string }
 
 const today = () => companyDate(new Date());
@@ -56,6 +60,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
   const [docs, setDocs] = useState<PendingFile[]>([]);
   const [error, setError] = useState('');
   const [owner, setOwner] = useState<string | null>(null);
+  const [kase, setKase] = useState<CaseInfo | null>(null);
   const requestId = useRef(crypto.randomUUID());
 
   useEffect(() => {
@@ -68,21 +73,30 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
     void supabase.rpc('record_task_people', args).then(({ data, error: e }) => {
       if (alive) setPeople(e ? [] : ((data ?? []) as Person[]));
     });
+    setKase(null);
     void supabase.rpc('record_task_context', args).then(({ data }) => { if (alive) setOwner(((data ?? null) as { owner_name?: string | null } | null)?.owner_name ?? null); });
+    // 0089: student, Student ID, application and the employee responsible now (older databases: skipped).
+    void supabase.rpc('record_task_case', args).then(({ data, error: e }) => { if (alive && !e) setKase((data ?? null) as CaseInfo | null); });
     return () => { alive = false; };
   }, [open, studentId, applicationId, agencyId, linkedinId, clientId, universityId, partnershipId, leadId, assessmentId, preferenceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const assignable = (people ?? []).filter((p) => p.kind === 'assign');
   const chain = (people ?? []).filter((p) => p.kind === 'escalate');
+  // No one this role may assign to (Application Executives): the Assign option is hidden, Escalate is used.
+  const canAssign = people === null || assignable.length > 0;
+  useEffect(() => { if (people && !assignable.length && chain.length && mode === 'task') { setMode('escalation'); setF((x) => ({ ...x, to: '' })); } },
+    [people]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = mode === 'task' ? assignable : chain;
-  // Escalation: preselect the nearest manager.
-  useEffect(() => { if (mode === 'escalation' && chain.length && !chain.some((p) => p.id === f.to)) setF((x) => ({ ...x, to: chain[0].id })); },
-    [mode, people]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Escalation: preselect the nearest level when only one person is there.
+  useEffect(() => {
+    if (mode !== 'escalation' || !chain.length || chain.some((p) => p.id === f.to)) return;
+    if (chain.filter((p) => p.level === chain[0].level).length === 1) setF((x) => ({ ...x, to: chain[0].id }));
+  }, [mode, people]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const options: SelectOption[] = list.map((p) => ({
     value: p.id,
-    // 0079: escalation goes to the next level only (reporting manager; for Application Executives also the Partnership Officer).
-    label: `${p.full_name} · ${p.designation ?? p.role}${mode === 'escalation' ? (p.level === 1 ? ' · your reporting manager' : '') : ` · ${p.open_tasks} open task${p.open_tasks === 1 ? '' : 's'}`}`,
+    // 0089: recipients follow the role permission matrix.
+    label: `${p.full_name} · ${p.designation ?? p.role} · ${p.open_tasks} open task${p.open_tasks === 1 ? '' : 's'}`,
   }));
   const set = <K extends keyof Form>(k: K, v: Form[K]) => { setF((x) => ({ ...x, [k]: v })); setError(''); };
   const switchMode = (m: Mode) => { setMode(m); setF((x) => ({ ...x, to: '' })); setError(''); requestId.current = crypto.randomUUID(); };
@@ -124,9 +138,9 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
           {mode === 'task' ? 'Submit Assignment' : 'Submit Escalation'}
         </Button>
       </>}>
-      <div className="mb-5 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Action">
-        {([['task', UserPlus, 'Assign to Junior', 'Give this work to someone who reports directly to you'],
-           ['escalation', ArrowUpRight, 'Escalate to Senior', 'Send this case up to the next level of the reporting hierarchy']] as const).map(([m, Icon, label, hint]) => (
+      <div className={cn('mb-5 grid gap-2', canAssign ? 'grid-cols-2' : 'grid-cols-1')} role="radiogroup" aria-label="Action">
+        {([['task', UserPlus, 'Assign', 'Give this work to an employee your role may assign to'],
+           ['escalation', ArrowUpRight, 'Escalate', 'Send this case to a senior role for help or a decision']] as const).filter(([m]) => m === 'escalation' || canAssign).map(([m, Icon, label, hint]) => (
           <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => switchMode(m)}
             className={cn('rounded-xl border p-3 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-300',
               mode === m ? 'border-rust bg-brand-50/60 ring-1 ring-rust dark:bg-brand-500/10' : 'border-line hover:border-brand-200')}>
@@ -138,18 +152,29 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
       <p className="mb-4 text-xs text-ink-mute">The record itself does not change — its status, assigned people and history stay as they are. A task is created for the person you choose, linked to this record.</p>
       {noOne && (
         <Alert tone="info" className="mb-4">
-          {mode === 'task' ? 'No one reports directly to you, so there is no one to assign this to. Use Escalate to Senior instead.' : 'There is no level above you in the reporting hierarchy (or no reporting manager is set — ask HR).'}
+          {mode === 'task' ? 'Your role has no one to assign work to. Use Escalate instead.' : 'Your role has no higher role to escalate to.'}
         </Alert>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Related record" className="sm:col-span-2">
-          <div className="flex items-center gap-2 rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm text-heading"><ClipboardList className="h-4 w-4 text-ink-mute" />{recordLabel}</div>
+        <Field label="Record / case reference" className="sm:col-span-2">
+          <div className="space-y-1 rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm text-heading">
+            <div className="flex items-center gap-2"><ClipboardList className="h-4 w-4 shrink-0 text-ink-mute" />{recordLabel}</div>
+            {(kase?.student_name || kase?.application_ref || kase?.university) && (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 pl-6 text-xs">
+                {kase?.student_name && <><dt className="text-ink-mute">Student</dt><dd>{kase.student_name}</dd></>}
+                {kase?.student_ref && <><dt className="text-ink-mute">Student ID</dt><dd className="tabular-nums">{kase.student_ref}</dd></>}
+                {kase?.application_ref && <><dt className="text-ink-mute">Application ID</dt><dd className="tabular-nums">{kase.application_ref}</dd></>}
+                {kase?.university && <><dt className="text-ink-mute">University</dt><dd>{kase.university}{kase.course ? ` — ${kase.course}` : ''}</dd></>}
+              </dl>
+            )}
+          </div>
         </Field>
-        {mode === 'escalation' && (
-          <Field label="Original assigned person" className="sm:col-span-2">
-            <div className="rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm text-heading">{owner ?? 'Not assigned'}</div>
-          </Field>
-        )}
+        <Field label="Currently responsible" className="sm:col-span-2">
+          <div className="rounded-xl border border-line bg-canvas/60 px-3.5 py-2.5 text-sm text-heading">
+            {kase?.responsible_name ?? owner ?? 'Not assigned'}
+            {kase?.responsible_via && <span className="text-xs text-ink-soft"> · {kase.responsible_via === 'escalation' ? 'holds an escalation' : 'holds a task'}{kase.responsible_status ? ` (${kase.responsible_status})` : ''}</span>}
+          </div>
+        </Field>
         <Field label={mode === 'task' ? 'Task title' : 'Escalation subject'} required className="sm:col-span-2">
           <Input value={f.title} maxLength={300} onChange={(e) => set('title', e.target.value)}
             placeholder={mode === 'task' ? 'e.g. Follow up on pending documents' : 'e.g. University not responding to the offer request'} />
@@ -164,13 +189,13 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
             <OptionalDocumentsPicker compact value={docs} onChange={setDocs} max={5} />
           </Field>
         )}
-        <Field label="Case context" className="sm:col-span-2">
+        <Field label={mode === 'task' ? 'Case context' : 'Reason / context notes'} className="sm:col-span-2">
           <Textarea rows={3} maxLength={4000} value={f.description} onChange={(e) => set('description', e.target.value)}
             placeholder={mode === 'task' ? 'Instructions for the employee' : 'What happened so far'} />
         </Field>
-        <Field label={mode === 'task' ? 'Select junior team member' : 'Select senior team member'} required className="sm:col-span-2">
+        <Field label={mode === 'task' ? 'Assign to' : 'Escalate to'} required className="sm:col-span-2">
           <SelectMenu value={f.to} onChange={(v) => set('to', v)} options={options} searchable disabled={people === null || noOne}
-            placeholder={people === null ? 'Loading…' : mode === 'task' ? 'Choose an employee' : 'Choose a manager'} aria-label={mode === 'task' ? 'Assign to' : 'Escalate to'} />
+            placeholder={people === null ? 'Loading…' : 'Choose an employee'} aria-label={mode === 'task' ? 'Assign to' : 'Escalate to'} />
         </Field>
         <Field label={mode === 'task' ? 'Due date' : 'Required response date'} required hint={f.due ? fmtDay(f.due) : undefined}>
           <DatePicker value={f.due} min={today()} clearable={false} onChange={(v) => set('due', v)} />
@@ -180,7 +205,7 @@ export function RecordTaskModal({ open, onClose, studentId, applicationId, agenc
             <option value="Normal">Normal</option><option value="Medium">Medium</option><option value="High">High</option>
           </Select>
         </Field>
-        <Field label={mode === 'task' ? 'Assignment notes' : 'Detailed escalation notes'} hint="Optional" className="sm:col-span-2">
+        <Field label={mode === 'task' ? 'Additional instructions' : 'Detailed escalation notes'} hint="Optional" className="sm:col-span-2">
           <Textarea rows={2} maxLength={2000} value={f.notes} onChange={(e) => set('notes', e.target.value)} />
         </Field>
       </div>

@@ -102,6 +102,7 @@ const adminNav: NavSection[] = [
   { id: 'workforce', title: 'People', items: [{ to: 'work-reports', label: 'Daily Work Reports', icon: ClipboardList }] },
   { id: 'system', title: 'System', items: [
     { to: 'users', label: 'User Management', icon: UsersRound },
+    { to: 'leave-settings', label: 'Leave Configuration', icon: Palmtree },
     { to: 'settings', label: 'Settings', icon: Settings },
   ] },
 ];

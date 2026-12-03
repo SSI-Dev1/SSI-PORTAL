@@ -28,6 +28,7 @@ import Tasks from './pages/admin/Tasks';
 import UpdatesAdmin from './pages/admin/UpdatesAdmin';
 import Reports from './pages/admin/Reports';
 import Settings from './pages/admin/Settings';
+import LeaveSettings from './pages/admin/LeaveSettings';
 import UserManagement from './pages/admin/UserManagement';
 import StaffDashboard from './pages/staff/StaffDashboard';
 import { HRProvider } from './store/hr';
@@ -320,6 +321,7 @@ export default function App() {
                 <Route path="commissions" element={<Commissions />} />
                 <Route path="users" element={<UserManagement />} />
                 <Route path="settings" element={<Settings />} />
+                <Route path="leave-settings" element={<LeaveSettings />} />
                 {employeeRoutes}
               </Route>
               <Route

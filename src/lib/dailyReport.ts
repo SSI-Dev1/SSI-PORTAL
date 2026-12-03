@@ -10,7 +10,14 @@ import { TASK_KIND, fmtDate, fmtTime } from './agencies';
 export interface ReportTimelineRow {
   id: number; occurred_at: string; activity_type: string; label: string; manual: boolean; entity_type: string | null; entity_id: string | null;
   entity_name: string | null; application_id: string | null; from_status: string | null; to_status: string | null; quantity: number; note: string | null; voided: boolean;
+  /** 0089 (absent in reports submitted earlier): who, which student / application, the Log Activity option, details, link. */
+  employee_name?: string | null; student_id?: string | null; student_name?: string | null; student_no?: number | null; application_ref?: string | null;
+  university?: string | null; course?: string | null; activity_option?: string | null; description?: string | null; details?: string | null;
+  record_kind?: string | null; link?: string | null;
 }
+
+export const studentRef = (n: number | null | undefined) => (n == null ? null : `STU${String(n).padStart(6, '0')}`);
+
 export interface ReportCount { key: string; label: string; value: number; kind: 'activity' | 'workload' | 'pending' }
 export interface ReportText { key: string; label: string; value: string }
 export interface ReportSection { id: string; title: string; counts: ReportCount[]; texts: ReportText[] }

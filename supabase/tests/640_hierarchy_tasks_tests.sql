@@ -70,31 +70,31 @@ insert into public.employees (id, employee_code, designation_id, department_id, 
   (:hr, 'H-08', 'hr_manager', 'hr', '2025-01-01', 'Active', 'standard', null);
 insert into public.partners (id, name, code, contact_name, email, status) values ('h-a', 'H Agency', 'HAGC', 'A', 'a@h.test', 'Active');
 insert into public.students (id, partner_id, first_name, last_name, email) values ('h-s1', 'h-a', 'Hira', 'Hier', 'hira@h.test');
+create temp table fx as select unnest(array[:cbo, :sirm, :po, :ps1, :ps2, :ae1, :ae2, :hr])::uuid as id;
+grant select on fx to authenticated;
 create or replace function pg_temp.people(who uuid, k text) returns text language plpgsql as $$
-declare r text; begin perform pg_temp.act_as(who::text); select string_agg(full_name, ',' order by level nulls first, full_name) into r from public.my_task_people() where kind = k; return coalesce(r, '-'); end $$;
+declare r text; begin perform pg_temp.act_as(who::text); select string_agg(full_name, ',' order by level nulls first, full_name) into r from public.my_task_people() where kind = k and id in (select id from fx); return coalesce(r, '-'); end $$;
 
-\echo '== who can assign (down, direct reports only) and escalate (up, next level only)'
-select pg_temp.check(pg_temp.people(:cbo, 'assign') = 'Sid SIRM' and pg_temp.people(:cbo, 'escalate') = '-', 'CBO: assigns to Senior IRM; nothing above');
-select pg_temp.check(pg_temp.people(:sirm, 'assign') = 'Pam PSO2,Pat PSO1,Pia PO' and pg_temp.people(:sirm, 'escalate') = 'Cara CBO', 'Senior IRM: assigns to PO and PSOs; escalates to CBO');
-select pg_temp.check(pg_temp.people(:po, 'assign') = '-' and pg_temp.people(:po, 'escalate') = 'Sid SIRM', 'Partnership Officer: no Application Executive by default; escalates to Senior IRM');
-select pg_temp.check(pg_temp.people(:ps1, 'assign') = 'Abe AE1' and pg_temp.people(:ps1, 'escalate') = 'Sid SIRM', 'PSO 1: assigns only to own AE; escalates to Senior IRM');
--- 0088: an AE also reaches every Partner Success Officer under the same Senior IRM.
-select pg_temp.check(pg_temp.people(:ae1, 'assign') = '-' and pg_temp.people(:ae1, 'escalate') = 'Pam PSO2,Pat PSO1,Pia PO', 'AE 1: escalates to the PSOs, then the Partnership Officer');
-select pg_temp.check(pg_temp.people(:hr, 'assign') = '-', 'HR (outside the line) assigns to nobody by default');
+\echo '== who can assign / escalate (0089: role permission matrix)'
+select pg_temp.check(pg_temp.people(:cbo, 'assign') = 'Abe AE1,Ada AE2,Pam PSO2,Pat PSO1,Pia PO,Sid SIRM' and pg_temp.people(:cbo, 'escalate') = '-', 'CBO: assigns to all six; nothing above');
+select pg_temp.check(pg_temp.people(:sirm, 'assign') = 'Abe AE1,Ada AE2,Pam PSO2,Pat PSO1,Pia PO' and pg_temp.people(:sirm, 'escalate') = 'Cara CBO', 'Senior IRM: assigns to PO, PSOs, AEs; escalates to CBO');
+select pg_temp.check(pg_temp.people(:po, 'assign') = 'Abe AE1,Ada AE2,Pam PSO2,Pat PSO1' and pg_temp.people(:po, 'escalate') = 'Sid SIRM,Cara CBO', 'Partnership Officer: assigns to PSOs and AEs; escalates to Senior IRM, CBO');
+select pg_temp.check(pg_temp.people(:ps1, 'assign') = 'Abe AE1,Ada AE2,Pam PSO2,Pia PO' and pg_temp.people(:ps1, 'escalate') = 'Sid SIRM,Cara CBO', 'PSO 1: assigns to PO, PSO 2, AEs; escalates to Senior IRM, CBO');
+select pg_temp.check(pg_temp.people(:ae1, 'assign') = '-' and pg_temp.people(:ae1, 'escalate') = 'Pam PSO2,Pat PSO1,Pia PO,Sid SIRM,Cara CBO', 'AE 1: no assign; escalates to PO, PSOs, Senior IRM, CBO');
+select pg_temp.check(pg_temp.people(:hr, 'assign') = '-', 'HR (outside the matrix) assigns to nobody by default');
 select pg_temp.trusted();
 
 \echo '== backend refuses every other direction'
+select pg_temp.act_as(:ae1);
+select pg_temp.denied($q$select public.create_record_task('task', 'h-s1', null, 'AE assigns', null, 'd0000000-0000-4000-8000-000000000e07', 'Normal', public.company_today())$q$, 'AE cannot assign (even to the other AE)', '%cannot assign%');
 select pg_temp.act_as(:ps1);
-select pg_temp.denied($q$select public.create_record_task('task', 'h-s1', null, 'Cross team', null, 'd0000000-0000-4000-8000-000000000e07', 'Normal', public.company_today())$q$, 'PSO 1 -> AE 2 (other team)', '%report directly%');
-select pg_temp.denied($q$select public.create_record_task('task', 'h-s1', null, 'Upward assign', null, 'd0000000-0000-4000-8000-000000000e02', 'Normal', public.company_today())$q$, 'assign upward', '%report directly%');
-select pg_temp.denied($q$select public.create_record_task('task', 'h-s1', null, 'Self', null, 'd0000000-0000-4000-8000-000000000e04', 'Normal', public.company_today())$q$, 'self-assignment', '%report directly%');
-select pg_temp.denied($q$select public.create_record_task('escalation', 'h-s1', null, 'Down esc', null, 'd0000000-0000-4000-8000-000000000e06', 'High', public.company_today(), p_reason => 'escalating to a junior is wrong')$q$, 'escalate to a junior', '%next level%');
-select pg_temp.denied($q$select public.create_record_task('escalation', 'h-s1', null, 'Skip', null, 'd0000000-0000-4000-8000-000000000e01', 'High', public.company_today(), p_reason => 'skipping the Senior IRM entirely')$q$, 'skip a level up', '%next level%');
-select pg_temp.denied($q$select public.save_assignment(null, 'Cross team work', null, 'd0000000-0000-4000-8000-000000000e07', 'Normal', now() + interval '2 days')$q$, 'Work Assignment: cross team refused too', '%your team%');
+select pg_temp.denied($q$select public.create_record_task('task', 'h-s1', null, 'Upward assign', null, 'd0000000-0000-4000-8000-000000000e02', 'Normal', public.company_today())$q$, 'assign upward', '%cannot assign%');
+select pg_temp.denied($q$select public.create_record_task('task', 'h-s1', null, 'Self', null, 'd0000000-0000-4000-8000-000000000e04', 'Normal', public.company_today())$q$, 'self-assignment', '%cannot assign%');
+select pg_temp.denied($q$select public.create_record_task('escalation', 'h-s1', null, 'Down esc', null, 'd0000000-0000-4000-8000-000000000e06', 'High', public.company_today(), p_reason => 'escalating to a junior is wrong')$q$, 'escalate to a junior', '%cannot escalate%');
+select pg_temp.denied($q$select public.create_record_task('escalation', 'h-s1', null, 'Sideways', null, 'd0000000-0000-4000-8000-000000000e05', 'High', public.company_today(), p_reason => 'escalating sideways to a PSO is wrong')$q$, 'PSO cannot escalate sideways', '%cannot escalate%');
+select pg_temp.denied($q$select public.save_assignment(null, 'Upward work', null, 'd0000000-0000-4000-8000-000000000e01', 'Normal', now() + interval '2 days')$q$, 'Work Assignment: upward refused too', '%cannot assign%');
 select pg_temp.act_as(:po);
-select pg_temp.denied($q$select public.save_assignment(null, 'PO to AE', null, 'd0000000-0000-4000-8000-000000000e06', 'Normal', now() + interval '2 days')$q$, 'Partnership Officer -> AE refused without a reporting line', '%your team%');
-select pg_temp.act_as(:cbo);
-select pg_temp.denied($q$select public.create_record_task('task', 'h-s1', null, 'Skip down', null, 'd0000000-0000-4000-8000-000000000e04', 'Normal', public.company_today())$q$, 'CBO cannot skip to a PSO', '%report directly%');
+select pg_temp.denied($q$select public.save_assignment(null, 'PO to SIRM', null, 'd0000000-0000-4000-8000-000000000e02', 'Normal', now() + interval '2 days')$q$, 'Partnership Officer cannot assign to the Senior IRM', '%cannot assign%');
 
 \echo '== the journey: PSO assigns to AE; AE accepts, escalates; PSO escalates; Senior IRM escalates; CBO resolves'
 select pg_temp.act_as(:ps1);
@@ -109,7 +109,7 @@ select pg_temp.check((select status = 'Accepted' and accepted_at is not null fro
 select public.update_assignment_progress(:'t', 'In Progress', 30, 'Started the form');
 select pg_temp.denied(format($q$select public.update_assignment_progress(%L, 'Pending', 30, null)$q$, :'t'), 'Pending needs why', '%pending%');
 select pg_temp.denied(format($q$select public.escalate_task(%L, %L, 'University portal blocks', 'x')$q$, :'t', :ps1), 'escalation needs details', '%detail%');
-select pg_temp.denied(format($q$select public.escalate_task(%L, %L, 'University portal blocks the upload', 'Portal rejects every PDF since Monday')$q$, :'t', :sirm), 'AE cannot skip to the Senior IRM', '%next level%');
+select pg_temp.denied(format($q$select public.escalate_task(%L, %L, 'University portal blocks the upload', 'Portal rejects every PDF since Monday')$q$, :'t', :ae2), 'AE cannot escalate to another AE', '%cannot escalate%');
 select public.escalate_task(:'t', :ps1, 'University portal blocks the upload', 'Portal rejects every PDF since Monday', 'Tried three browsers', 'eeeeeeee-0000-4000-8000-000000000002') as e1 \gset
 select pg_temp.check(public.escalate_task(:'t', :ps1, 'University portal blocks the upload', 'Portal rejects every PDF since Monday', 'Tried three browsers', 'eeeeeeee-0000-4000-8000-000000000002') = :'e1', 'retry: one escalation');
 select pg_temp.denied(format($q$select public.escalate_task(%L, %L, 'Again and again please', 'Second escalation of the same work')$q$, :'t', :po), 'already escalated: no second one', '%already escalated%');
@@ -125,7 +125,7 @@ select public.escalate_task(:'e1', :sirm, 'Needs the university relationship', '
 select pg_temp.act_as(:sirm);
 select public.escalate_task(:'e2', :cbo, 'Contract-level problem with the university', 'University says our agreement must be renewed first') as e3 \gset
 select pg_temp.act_as(:cbo);
-select pg_temp.denied(format($q$select public.escalate_task(%L, %L, 'Nobody above me exists', 'There is no level above the CBO')$q$, :'e3', :sirm), 'CBO cannot escalate further', '%next level%');
+select pg_temp.denied(format($q$select public.escalate_task(%L, %L, 'Nobody above me exists', 'There is no level above the CBO')$q$, :'e3', :sirm), 'CBO cannot escalate further', '%cannot escalate%');
 select pg_temp.check((select count(*) from public.task_chain(:'e3')) = 4 and (select count(*) from public.task_chain(:'e3') where current_owner) = 1
   and (select assigned_to from public.task_chain(:'e3') where current_owner) = 'Cara CBO', 'chain: task + 3 escalations; the CBO holds it now');
 select public.set_escalation_outcome(:'e3', 'resolved', 'Agreement renewed; university re-opened the portal');
@@ -141,7 +141,7 @@ select public.update_assignment_progress(:'t', 'Completed', 100, 'Submitted afte
 select pg_temp.check((select status = 'Completed' and done from public.tasks where id = :'t'), 'AE completes the work');
 select pg_temp.check((select string_agg(action, ',' order by id) from public.task_events where task_id = :'t') = 'created,accepted,progress,escalated,progress,completed', 'full task history');
 select pg_temp.act_as(:ae2);
-select pg_temp.check((select count(*) from public.tasks where id = :'t') = 0, 'another team''s AE cannot see the task');
+select pg_temp.check((select count(*) from public.tasks where id = :'t') = 0, 'another AE cannot see the task');
 select pg_temp.denied(format($q$select * from public.task_chain(%L)$q$, :'t'), 'nor its chain', '%cannot see%');
 select pg_temp.denied(format($q$select public.update_assignment_progress(%L, 'In Progress', 10, null)$q$, :'t'), 'nor change it', '%cannot update%');
 select pg_temp.act_as(:hr);

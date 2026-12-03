@@ -83,6 +83,8 @@ export interface StudentRow {
   country: string | null;
   intake: string | null;
   applications: number;
+  /** 0088: applications marked Priority 1. */
+  priority_1?: number;
   offer: string | null;
   current_status: string | null;
   visa: string | null;

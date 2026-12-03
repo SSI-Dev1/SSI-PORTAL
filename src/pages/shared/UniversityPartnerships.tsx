@@ -4,28 +4,35 @@
 // fixed, onboarded, closed and completed follow-ups count in the Daily Work Report once each.
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { CalendarClock, CheckCircle2, Trash2, GraduationCap, Landmark, ListChecks, Pencil, Plus, StickyNote } from 'lucide-react';
+import { ArrowLeftRight, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Trash2, GraduationCap, Landmark, ListChecks, MapPin, Pencil, Phone, PhoneCall, Plus, Presentation, RefreshCw, StickyNote, Users } from 'lucide-react';
 import { Alert, Badge, Button, Card, DatePicker, TimePicker, EmptyState, Field, FilterSelect, Input, Modal, PageHeader, Pagination, SearchInput, Select, Table, Textarea, usePaged } from '../../components/ui';
 import { useToast } from '../../components/feedback';
 import { useStore } from '../../store/store';
 import { supabase } from '../../auth/auth';
 import { hasCached, trackRefresh, useCached } from '../../lib/pageCache';
 import { matches } from '../../lib/utils';
-import { agencyAccess, fmtDate, fmtWhen, rpc, today } from '../../lib/agencies';
+import { agencyAccess, agencyManager, fmtDate, fmtWhen, rpc, today } from '../../lib/agencies';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { PermanentDeleteDialog } from '../../components/PermanentDelete';
 import { useScoped } from '../../store/store';
 
-type UpStatus = 'prospect' | 'contacted' | 'in_discussion' | 'meeting_fixed' | 'agreement_sent' | 'onboarded' | 'closed';
-const STATUS: Record<UpStatus, { label: string; tone: 'slate' | 'blue' | 'violet' | 'orange' | 'amber' | 'green' | 'red' }> = {
-  prospect: { label: 'Prospect', tone: 'slate' }, contacted: { label: 'Contacted', tone: 'blue' }, in_discussion: { label: 'In discussion', tone: 'violet' },
-  meeting_fixed: { label: 'Meeting fixed', tone: 'orange' }, agreement_sent: { label: 'Agreement sent', tone: 'amber' }, onboarded: { label: 'Onboarded', tone: 'green' },
-  closed: { label: 'Closed', tone: 'red' },
+// Partnership stages of the process flow (0088), in order.
+type UpStatus = 'connected' | 'prospective' | 'contract_pending' | 'onboarded' | 'closed';
+const STATUS: Record<UpStatus, { label: string; hint: string; tone: 'slate' | 'blue' | 'violet' | 'orange' | 'amber' | 'green' | 'red' }> = {
+  connected: { label: 'Connected', hint: 'Initial connection', tone: 'blue' },
+  prospective: { label: 'Prospective', hint: 'Potential partnership', tone: 'violet' },
+  contract_pending: { label: 'Contract Pending', hint: 'Agreement in progress', tone: 'amber' },
+  onboarded: { label: 'University Onboarded', hint: 'Partner active', tone: 'green' },
+  closed: { label: 'Closed', hint: 'Not proceeding', tone: 'red' },
 };
+type Connection = 'not_connected' | 'connected';
+const CONNECTION: Record<Connection, { label: string; tone: 'slate' | 'green' }> = { not_connected: { label: 'Not connected', tone: 'slate' }, connected: { label: 'Connected', tone: 'green' } };
+const stageOf = (s: string) => STATUS[s as UpStatus] ?? { label: s, hint: '', tone: 'slate' as const };
 interface UniPartnership {
   id: string; reference: string; institution_name: string; university_id: string | null; country: string | null; city: string | null; contact_person: string | null;
   designation: string | null; email: string | null; phone: string | null; website: string | null; status: UpStatus; assigned_officer: string | null;
   follow_up_date: string | null; notes: string | null; created_by: string | null; created_at: string; updated_at: string;
+  /** 0088 */ connection_status?: Connection;
   /** 0073 */ address?: string | null; partnership_details?: string | null;
 }
 interface UpNote {
@@ -33,13 +40,20 @@ interface UpNote {
   /** 0073: scheduled activities (follow-up, meeting, visit …) and their completion. */
   scheduled_at?: string | null; completed_at?: string | null;
 }
-// Activity types of the log (0073); follow-ups and meetings need a date and time.
-const ACTIVITY: Record<string, { label: string; needsTime: boolean; canSchedule: boolean }> = {
-  follow_up: { label: 'Follow-up', needsTime: true, canSchedule: true }, meeting: { label: 'Scheduled meeting', needsTime: true, canSchedule: true },
-  visit: { label: 'Visit', needsTime: false, canSchedule: true }, call: { label: 'Call', needsTime: false, canSchedule: false },
-  email: { label: 'Email', needsTime: false, canSchedule: false }, note: { label: 'General note', needsTime: false, canSchedule: false },
-  other: { label: 'Other', needsTime: false, canSchedule: true },
-};
+// Log Activity of the process flow (0088): one button per action. Scheduled actions need a date and time.
+type Action = 'follow_up' | 'follow_up_done' | 'call_attempt' | 'call_done' | 'meeting' | 'visit' | 'training' | 'note' | 'stage' | 'officer';
+const ACTIONS: { id: Action; label: string; icon: typeof CalendarClock; schedule?: boolean; noteRequired?: boolean; done: string }[] = [
+  { id: 'follow_up', label: 'Add Follow-up', icon: CalendarPlus, schedule: true, done: 'Follow-up added' },
+  { id: 'follow_up_done', label: 'Follow-up Done', icon: CalendarCheck, done: 'Follow-up marked done' },
+  { id: 'call_attempt', label: 'Call Attempt', icon: Phone, done: 'Call attempt logged' },
+  { id: 'call_done', label: 'Call Done', icon: PhoneCall, done: 'Call logged — marked Connected' },
+  { id: 'meeting', label: 'Schedule Work Meeting', icon: Users, schedule: true, done: 'Work meeting scheduled' },
+  { id: 'visit', label: 'Schedule Visit', icon: MapPin, schedule: true, done: 'Visit scheduled' },
+  { id: 'training', label: 'Schedule Training', icon: Presentation, schedule: true, done: 'Training scheduled' },
+  { id: 'note', label: 'Add General Note', icon: StickyNote, noteRequired: true, done: 'Note added' },
+  { id: 'stage', label: 'Change Stage', icon: RefreshCw, done: 'Stage changed' },
+  { id: 'officer', label: 'Change Assigned Officer', icon: ArrowLeftRight, done: 'Officer changed' },
+];
 
 function useUniPartnerships(enabled: boolean) {
   const ck = enabled ? 'university_partnerships' : null; // page cache: shown at once on return, refreshed quietly
@@ -67,14 +81,27 @@ export default function UniversityPartnerships() {
   const rows = useUniPartnerships(allowed);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
+  const [officer, setOfficer] = useState('');
   const [form, setForm] = useState<{ p?: UniPartnership } | null>(null);
   const [params, setParams] = useSearchParams();
   const [openId, setOpenId] = useState<string | null>(params.get('open'));
   // Notification links: university-partnerships?open=<id>
   useEffect(() => { const o = params.get('open'); if (o) { setOpenId(o); params.delete('open'); setParams(params, { replace: true }); } }, [params, setParams]);
-  const shown = useMemo(() => (rows ?? []).filter((r) => (!status || r.status === status)
-    && matches(q, r.institution_name, r.country ?? '', r.contact_person ?? '', r.email ?? '', r.reference)), [rows, q, status]);
-  const paged = usePaged(shown, 20, `${q}|${status}`);
+  const shown = useMemo(() => (rows ?? []).filter((r) => (!status || r.status === status) && (!officer || (r.assigned_officer ?? 'none') === officer)
+    && matches(q, r.institution_name, r.country ?? '', r.contact_person ?? '', r.email ?? '', r.reference)), [rows, q, status, officer]);
+  const paged = usePaged(shown, 20, `${q}|${status}|${officer}`);
+  // Officer-wise dashboard: universities per officer and stage (follows the search and stage filter, not the officer filter).
+  const byOfficer = useMemo(() => {
+    const m = new Map<string, Record<string, number>>();
+    for (const r of rows ?? []) {
+      const k = r.assigned_officer ?? 'none';
+      const c = m.get(k) ?? {};
+      c[r.status] = (c[r.status] ?? 0) + 1; c.total = (c.total ?? 0) + 1;
+      if (r.follow_up_date && r.follow_up_date <= today() && !['onboarded', 'closed'].includes(r.status)) c.due = (c.due ?? 0) + 1;
+      m.set(k, c);
+    }
+    return [...m.entries()].sort((a, b) => (b[1].total ?? 0) - (a[1].total ?? 0));
+  }, [rows]);
   const staffName = (id: string | null) => (id ? db.staff.find((s) => s.id === id)?.fullName ?? (id === session?.userId ? session?.name : 'Employee') : '—');
   const open = openId ? rows?.find((r) => r.id === openId) ?? null : null;
   if (!allowed) return <Card><EmptyState icon={GraduationCap} title="University Partnerships are not available" description="Ask an administrator for the Agencies & proposals permission." /></Card>;
@@ -82,10 +109,26 @@ export default function UniversityPartnerships() {
     <>
       <PageHeader title="University Partnerships" subtitle="Universities and institutions you are approaching, recorded by hand with notes and history."
         actions={<Button icon={Plus} onClick={() => setForm({})}>Add university</Button>} />
+      {byOfficer.length > 0 && (
+        <Card className="mb-4 overflow-x-auto">
+          <div className="px-4 pt-4 text-sm font-semibold text-heading">Officer-wise dashboard</div>
+          <Table className="hr-table" head={['Officer', ...(Object.keys(STATUS) as UpStatus[]).map((k) => STATUS[k].label), 'Follow-ups due', 'Total']}>
+            {byOfficer.map(([k, c]) => (
+              <tr key={k} className="cursor-pointer" onClick={() => setOfficer(officer === k ? '' : k)}>
+                <td className={`text-sm ${officer === k ? 'font-semibold text-rust' : 'font-medium text-heading'}`}>{k === 'none' ? 'Not assigned' : staffName(k)}</td>
+                {(Object.keys(STATUS) as UpStatus[]).map((s) => <td key={s} className="text-sm tabular-nums">{c[s] ?? 0}</td>)}
+                <td className={`text-sm tabular-nums ${c.due ? 'font-semibold text-red-600 dark:text-red-400' : ''}`}>{c.due ?? 0}</td>
+                <td className="text-sm font-semibold tabular-nums text-heading">{c.total ?? 0}</td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+      )}
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-line p-4">
           <SearchInput value={q} onChange={setQ} placeholder="Search university, country, contact…" className="w-full sm:w-72" />
-          <FilterSelect label="Status" value={status} onChange={setStatus} options={[{ value: '', label: 'All statuses' }, ...(Object.keys(STATUS) as UpStatus[]).map((k) => ({ value: k, label: STATUS[k].label }))]} />
+          <FilterSelect label="Stage" value={status} onChange={setStatus} options={[{ value: '', label: 'All stages' }, ...(Object.keys(STATUS) as UpStatus[]).map((k) => ({ value: k, label: STATUS[k].label }))]} />
+          <FilterSelect label="Officer" value={officer} onChange={setOfficer} options={[{ value: '', label: 'All officers' }, ...byOfficer.map(([k]) => ({ value: k, label: k === 'none' ? 'Not assigned' : staffName(k) }))]} />
           <span className="ml-auto text-xs text-ink-mute">{rows ? `${shown.length} of ${rows.length}` : ''}</span>
         </div>
         {!rows ? <p className="p-6 text-sm text-ink-soft" role="status">Loading…</p> : shown.length === 0 ? (
@@ -93,14 +136,15 @@ export default function UniversityPartnerships() {
             action={!rows.length ? <Button icon={Plus} onClick={() => setForm({})}>Add university</Button> : undefined} />
         ) : (
           <>
-            <Table className="hr-table" head={['University / institution', 'Contact', 'Status', 'Officer', 'Follow-up', 'Updated', '']}>
+            <Table className="hr-table" head={['University / institution', 'Contact', 'Connection', 'Stage', 'Officer', 'Follow-up', 'Updated', '']}>
               {paged.rows.map((r) => {
                 const due = r.follow_up_date && r.follow_up_date <= today() && !['onboarded', 'closed'].includes(r.status);
                 return (
                   <tr key={r.id} className="cursor-pointer" onClick={() => setOpenId(r.id)}>
                     <td className="min-w-[200px]"><div className="font-medium text-heading">{r.institution_name}</div><div className="text-xs text-ink-mute">{r.reference}{r.country ? ` · ${r.country}` : ''}</div></td>
                     <td className="text-sm">{r.contact_person ?? '—'}{r.designation ? <span className="text-ink-mute"> · {r.designation}</span> : null}<div className="text-xs text-ink-mute">{[r.email, r.phone].filter(Boolean).join(' · ') || '—'}</div></td>
-                    <td><Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge></td>
+                    <td><Badge tone={CONNECTION[r.connection_status ?? 'not_connected'].tone}>{CONNECTION[r.connection_status ?? 'not_connected'].label}</Badge></td>
+                    <td><Badge tone={stageOf(r.status).tone}>{stageOf(r.status).label}</Badge></td>
                     <td className="text-sm">{staffName(r.assigned_officer)}</td>
                     <td className={`whitespace-nowrap text-sm ${due ? 'font-semibold text-red-600 dark:text-red-400' : ''}`}>{fmtDate(r.follow_up_date)}</td>
                     <td className="whitespace-nowrap text-sm">{fmtWhen(r.updated_at)}</td>
@@ -124,7 +168,7 @@ function PartnershipForm({ p, onClose, onSaved }: { p?: UniPartnership; onClose:
   const { db } = useStore();
   const [f, setF] = useState({
     institution_name: p?.institution_name ?? '', university_id: p?.university_id ?? '', country: p?.country ?? '', city: p?.city ?? '', contact_person: p?.contact_person ?? '',
-    designation: p?.designation ?? '', email: p?.email ?? '', phone: p?.phone ?? '', website: p?.website ?? '', status: (p?.status ?? 'prospect') as UpStatus,
+    designation: p?.designation ?? '', email: p?.email ?? '', phone: p?.phone ?? '', website: p?.website ?? '', status: (p?.status ?? 'prospective') as UpStatus, connection_status: (p?.connection_status ?? 'not_connected') as Connection,
     follow_up_date: p?.follow_up_date ?? '', notes: p?.notes ?? '',
   });
   const [extra, setExtra] = useState({ address: p?.address ?? '', partnership_details: p?.partnership_details ?? '' });
@@ -179,14 +223,17 @@ function PartnershipForm({ p, onClose, onSaved }: { p?: UniPartnership; onClose:
         <Field label="Partnership details" hint="Programmes, terms, recruitment scope" className="sm:col-span-2">
           <Textarea rows={3} value={extra.partnership_details} onChange={(e) => setExtra((x) => ({ ...x, partnership_details: e.target.value }))} maxLength={4000} />
         </Field>
-        <Field label="Partnership status">
-          <Select value={f.status} onChange={(e) => setF((x) => ({ ...x, status: e.target.value as UpStatus }))}>{(Object.keys(STATUS) as UpStatus[]).map((k) => <option key={k} value={k}>{STATUS[k].label}</option>)}</Select>
+        <Field label="Connection status">
+          <Select value={f.connection_status} onChange={(e) => setF((x) => ({ ...x, connection_status: e.target.value as Connection }))}>{(Object.keys(CONNECTION) as Connection[]).map((k) => <option key={k} value={k}>{CONNECTION[k].label}</option>)}</Select>
+        </Field>
+        <Field label="Partnership stage">
+          <Select value={f.status} onChange={(e) => setF((x) => ({ ...x, status: e.target.value as UpStatus }))}>{(Object.keys(STATUS) as UpStatus[]).map((k) => <option key={k} value={k}>{STATUS[k].label} — {STATUS[k].hint}</option>)}</Select>
         </Field>
         <Field label="Follow-up date"><DatePicker value={f.follow_up_date} onChange={(v) => setF((x) => ({ ...x, follow_up_date: v }))} min={p ? undefined : today()} /></Field>
         <Field label="Notes" hint="Free text — background, terms discussed, next steps" className="sm:col-span-2"><Textarea rows={5} value={f.notes} onChange={set('notes')} maxLength={8000} /></Field>
         <Field label={p ? 'Update note (added to the history)' : 'First history note'} className="sm:col-span-2"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={4000} /></Field>
       </div>
-      <p className="mt-3 text-xs text-ink-mute">Moving to Contacted, Meeting fixed, Onboarded or Closed counts once in your Daily Work Report. Onboarded universities appear in Education Providers automatically.</p>
+      <p className="mt-3 text-xs text-ink-mute">Moving past Prospective, University Onboarded and Closed count once in your Daily Work Report. Onboarded universities appear in Education Providers automatically.</p>
       {err && <Alert tone="error" className="mt-3">{err}</Alert>}
     </Modal>
   );
@@ -198,7 +245,8 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
   const { base } = useScoped();
   const navigate = useNavigate();
   const [notes, setNotes] = useState<UpNote[] | null>(null);
-  const [kind, setKind] = useState('note');
+  const [action, setAction] = useState<Action | null>(null);
+  const [value, setValue] = useState('');
   const [note, setNote] = useState('');
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
@@ -220,18 +268,24 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
       .on('postgres_changes', { event: '*', schema: 'public', table: 'university_partnership_notes', filter: `partnership_id=eq.${p.id}` }, load).subscribe();
     return () => { alive = false; void sb.removeChannel(ch); };
   }, [p.id]);
-  const a = ACTIVITY[kind];
+  const a = ACTIONS.find((x) => x.id === action) ?? null;
+  const isManager = agencyManager(session);
   const scheduled = date ? new Date(`${date}T${time || '10:00'}:00+05:30`).toISOString() : null;
-  const valid = !!note.trim() && (!a.needsTime || !!date);
+  const openAction = (id: Action) => { setAction(id); setNote(''); setDate(''); setTime(''); setValue(''); setReq(crypto.randomUUID()); };
+  const valid = !!a && (!a.schedule || !!date) && (!a.noteRequired || !!note.trim())
+    && (a.id !== 'stage' || (!!value && value !== p.status && (value !== 'closed' || !!note.trim()))) && (a.id !== 'officer' || (!!value && value !== p.assigned_officer));
   const add = async () => {
-    if (busy || !valid) return;
+    if (busy || !a || !valid) return;
     setBusy(true);
-    const r = await rpc('log_university_activity', { p_id: p.id, p_kind: kind, p_note: note.trim(), p_scheduled: a.canSchedule ? scheduled : null, p_request: req });
+    const r = await rpc('university_partnership_action', { p_id: p.id, p_action: a.id, p_note: note.trim() || null, p_scheduled: a.schedule ? scheduled : null,
+      p_value: a.id === 'stage' || a.id === 'officer' ? value : null, p_request: req });
     setBusy(false);
     if (!r.ok) return toast.error('Not saved', r.error);
-    setNote(''); setDate(''); setTime(''); setReq(crypto.randomUUID());
-    toast.success(scheduled && a.canSchedule ? `${a.label} scheduled` : `${a.label} logged`);
+    toast.success(a.done);
+    setAction(null);
   };
+  const officers = useMemo(() => [...db.staff].sort((x, y) => x.fullName.localeCompare(y.fullName)), [db.staff]);
+  const stages = (notes ?? []).filter((n) => n.kind === 'status' || n.kind === 'created');
   const complete = async () => {
     if (!doneFor) return;
     const r = await rpc('complete_university_activity', { p_note_id: doneFor.id, p_outcome: outcome.trim() || null });
@@ -239,14 +293,22 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
     setDoneFor(null); setOutcome(''); toast.success('Marked as done');
   };
   const KIND: Record<string, string> = {
-    created: 'Added', status: 'Status changed', edited: 'Details updated', note: 'Note', follow_up_done: 'Follow-up completed', provider_linked: 'Education Provider',
-    follow_up: 'Follow-up', meeting: 'Scheduled meeting', visit: 'Visit', call: 'Call', email: 'Email', other: 'Other activity',
+    created: 'Added', status: 'Stage changed', edited: 'Details updated', note: 'General note', follow_up_done: 'Follow-up done', provider_linked: 'Education Provider',
+    follow_up: 'Follow-up', meeting: 'Work meeting', visit: 'Visit', training: 'Training', call: 'Call', email: 'Email', other: 'Other activity',
+    call_attempt: 'Call attempt', call_done: 'Call done', officer: 'Assigned officer changed', connection: 'Connection status',
+  };
+  const detailText = (n: UpNote) => {
+    const d = n.detail ?? {};
+    if (n.kind === 'status' && typeof d.to === 'string') return `${typeof d.from === 'string' ? `${stageOf(d.from).label} → ` : ''}${stageOf(d.to).label}`;
+    if (n.kind === 'officer') return `${typeof d.from === 'string' ? staffName(d.from) : '—'} → ${typeof d.to === 'string' ? staffName(d.to) : '—'}`;
+    if (n.kind === 'connection' && typeof d.to === 'string') return CONNECTION[d.to as Connection]?.label ?? d.to;
+    return '';
   };
   const upcoming = (notes ?? []).filter((n) => n.scheduled_at && !n.completed_at).sort((x, y) => x.scheduled_at!.localeCompare(y.scheduled_at!));
   const provider = p.university_id ? db.universities.find((u) => u.id === p.university_id) : undefined;
   return (
     <Modal open onClose={onClose} size="xl" title={p.institution_name}
-      subtitle={<span className="flex flex-wrap items-center gap-2">{p.reference}<Badge tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Badge></span>}
+      subtitle={<span className="flex flex-wrap items-center gap-2">{p.reference}<Badge tone={CONNECTION[p.connection_status ?? 'not_connected'].tone}>{CONNECTION[p.connection_status ?? 'not_connected'].label}</Badge><Badge tone={stageOf(p.status).tone}>{stageOf(p.status).label}</Badge></span>}
       headerActions={canRaiseRecordTasks(session) ? <Button size="sm" variant="secondary" icon={ListChecks} onClick={() => setTask(true)}>Assign or escalate</Button> : undefined}
       footer={<>
         {session?.userRole === 'super_admin' && !session?.previewOf && <Button variant="ghost" icon={Trash2} className="text-red-600 sm:mr-auto" onClick={() => setDeleting(true)}>Delete</Button>}
@@ -270,19 +332,13 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
           {p.notes && <div><h3 className="mb-1 text-sm font-semibold text-heading">Notes</h3><p className="whitespace-pre-wrap rounded-2xl bg-canvas p-3 text-sm text-ink-soft">{p.notes}</p></div>}
           <section className="rounded-2xl border border-line p-4">
             <h3 className="mb-3 text-sm font-semibold text-heading">Log activity</h3>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="Activity" className="sm:col-span-1">
-                <Select value={kind} onChange={(e) => setKind(e.target.value)}>{Object.entries(ACTIVITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</Select>
-              </Field>
-              {a.canSchedule && <>
-                <Field label={a.needsTime ? 'Date' : 'Date (optional)'} required={a.needsTime}><DatePicker value={date} onChange={setDate} min={today()} /></Field>
-                <Field label="Time (IST)"><TimePicker value={time} onChange={setTime} /></Field>
-              </>}
-              <Field label="Notes" required className="sm:col-span-3"><Textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={4000} /></Field>
-            </div>
-            <div className="mt-2 flex justify-end">
-              <Button size="sm" icon={a.canSchedule && date ? CalendarClock : StickyNote} disabled={busy || !valid} onClick={() => void add()}>
-                {busy ? 'Saving…' : a.canSchedule && date ? `Schedule ${a.label.toLowerCase()}` : `Log ${a.label.toLowerCase()}`}</Button>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {ACTIONS.filter((x) => x.id !== 'officer' || isManager).map((x) => (
+                <button key={x.id} type="button" onClick={() => openAction(x.id)}
+                  className="flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-left text-sm font-medium text-heading transition hover:border-rust hover:bg-canvas">
+                  <x.icon className="h-4 w-4 shrink-0 text-rust" />{x.label}
+                </button>
+              ))}
             </div>
           </section>
           {canRaiseRecordTasks(session) && <RecordTaskHistory partnershipId={p.id} rev={taskRev} />}
@@ -305,12 +361,23 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
               })}</ul>
             </section>
           )}
+          {stages.length > 0 && (
+            <section>
+              <h3 className="mb-2 text-sm font-semibold text-heading">Stage history</h3>
+              <ol className="space-y-1.5">{stages.map((n) => (
+                <li key={n.id} className="flex flex-wrap items-center gap-2 text-sm">
+                  <Badge tone={stageOf(String((n.kind === 'created' ? n.detail?.status : n.detail?.to) ?? '')).tone}>{stageOf(String((n.kind === 'created' ? n.detail?.status : n.detail?.to) ?? '')).label}</Badge>
+                  <span className="text-xs text-ink-mute">{fmtWhen(n.at)} · {staffName(n.author)}</span>
+                </li>
+              ))}</ol>
+            </section>
+          )}
           <section>
             <h3 className="mb-2 text-sm font-semibold text-heading">Activity history</h3>
             {!notes ? <p className="text-sm text-ink-soft">Loading…</p> : notes.length === 0 ? <p className="text-sm text-ink-soft">Nothing yet.</p> : (
               <ol className="max-h-[460px] overflow-y-auto pr-1">{notes.map((n) => (
                 <li key={n.id} className="border-l-2 border-line py-2 pl-4">
-                  <div className="text-sm font-medium text-heading">{KIND[n.kind] ?? n.kind}{n.kind === 'status' && typeof n.detail?.to === 'string' ? `: ${STATUS[n.detail.to as UpStatus]?.label ?? n.detail.to}` : ''}
+                  <div className="text-sm font-medium text-heading">{KIND[n.kind] ?? n.kind}{detailText(n) ? `: ${detailText(n)}` : ''}
                     {n.scheduled_at && <span className="font-normal text-ink-soft"> · {n.completed_at ? 'done' : 'scheduled'} {fmtWhen(n.scheduled_at)}</span>}</div>
                   {n.note && <div className="whitespace-pre-wrap text-sm text-ink-soft">{n.note}</div>}
                   {typeof n.detail?.outcome === 'string' && <div className="text-sm text-emerald-700 dark:text-emerald-300">Outcome: {n.detail.outcome}</div>}
@@ -325,6 +392,36 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
         <Modal open onClose={() => setDoneFor(null)} size="sm" title={`Mark ${KIND[doneFor.kind]?.toLowerCase() ?? 'activity'} as done`}
           footer={<><Button variant="ghost" onClick={() => setDoneFor(null)}>Cancel</Button><Button icon={CheckCircle2} onClick={() => void complete()}>Mark done</Button></>}>
           <Field label="Outcome (optional)"><Textarea rows={3} value={outcome} onChange={(e) => setOutcome(e.target.value)} maxLength={2000} /></Field>
+        </Modal>
+      )}
+      {a && (
+        <Modal open onClose={() => setAction(null)} size="sm" title={a.label} subtitle={p.institution_name}
+          footer={<><Button variant="ghost" onClick={() => setAction(null)}>Cancel</Button><Button icon={a.icon} disabled={busy || !valid} onClick={() => void add()}>{busy ? 'Saving…' : 'Save'}</Button></>}>
+          <div className="space-y-3">
+            {a.schedule && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Date" required><DatePicker value={date} onChange={setDate} min={today()} /></Field>
+                <Field label="Time (IST)"><TimePicker value={time} onChange={setTime} /></Field>
+              </div>
+            )}
+            {a.id === 'follow_up_done' && <p className="text-sm text-ink-soft">{upcoming.some((n) => n.kind === 'follow_up') ? 'Closes the earliest open follow-up.' : 'No follow-up is open — this is logged as a completed follow-up.'}</p>}
+            {a.id === 'call_done' && p.connection_status !== 'connected' && <p className="text-sm text-ink-soft">The university is marked Connected.</p>}
+            {a.id === 'stage' && (
+              <Field label="New stage" required>
+                <Select value={value} onChange={(e) => setValue(e.target.value)}><option value="">Choose</option>
+                  {(Object.keys(STATUS) as UpStatus[]).map((k) => <option key={k} value={k} disabled={k === p.status}>{STATUS[k].label} — {STATUS[k].hint}</option>)}</Select>
+              </Field>
+            )}
+            {a.id === 'officer' && (
+              <Field label="Assign to" required>
+                <Select value={value} onChange={(e) => setValue(e.target.value)} searchable={officers.length > 8}><option value="">Choose</option>
+                  {officers.map((o) => <option key={o.id} value={o.id} disabled={o.id === p.assigned_officer}>{o.fullName}</option>)}</Select>
+              </Field>
+            )}
+            <Field label={a.id === 'stage' && value === 'closed' ? 'Why is it not proceeding?' : a.noteRequired ? 'Note' : 'Note (optional)'} required={a.noteRequired || (a.id === 'stage' && value === 'closed')}>
+              <Textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={4000} />
+            </Field>
+          </div>
         </Modal>
       )}
       {deleting && <PermanentDeleteDialog kind="uni_partnership" ids={[p.id]} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); toast.success('University partnership deleted', p.institution_name); onClose(); }} />}

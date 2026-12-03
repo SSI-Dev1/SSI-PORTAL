@@ -98,7 +98,7 @@ export default function Students() {
     if (!r.data.rows.length) return toast.info('Nothing to export', 'No students match the current filters.');
     exportCsv('students', (r.data.rows as StudentRow[]).map((x) => ({
       'Student ID': studentNo(x.student_no), Name: x.name, Email: x.email ?? '', Phone: x.phone ?? '', Country: x.country ?? '', Intake: x.intake ?? '',
-      Applications: x.applications, 'Offer status': trackingLabel('offer', x.offer) ?? '', 'Current status': trackingLabel('current', x.current_status) ?? '',
+      Applications: x.applications, 'Priority 1': x.priority_1 ?? '', 'Offer status': trackingLabel('offer', x.offer) ?? '', 'Current status': trackingLabel('current', x.current_status) ?? '',
       'Visa status': trackingLabel('visa', x.visa) ?? '', 'Partner / Agent': agentName(x), 'Student status': x.status,
     })));
   };
@@ -204,7 +204,10 @@ export default function Students() {
                   </td>
                   <td className="whitespace-nowrap px-3.5 py-3 text-ink-soft">{s.country ? `${countryFlag[s.country] ?? ''} ${s.country}` : '—'}</td>
                   <td className="whitespace-nowrap px-3.5 py-3 text-ink-soft">{s.intake ?? '—'}</td>
-                  <td className="px-3.5 py-3 font-semibold text-heading" title={s.lead_university ?? undefined}>{s.applications}</td>
+                  <td className="whitespace-nowrap px-3.5 py-3" title={s.lead_university ?? undefined}>
+                    <span className="font-semibold text-heading">{s.applications}</span> <span className="text-xs text-ink-mute">total</span>
+                    {s.priority_1 != null && <div className="text-xs text-ink-soft"><b className="text-heading">{s.priority_1}</b> Priority 1</div>}
+                  </td>
                   <td className="px-3.5 py-3"><TrackingBadge kind="offer" code={s.offer} /></td>
                   <td className="px-3.5 py-3"><TrackingBadge kind="current" code={s.current_status} /></td>
                   <td className="px-3.5 py-3"><TrackingBadge kind="visa" code={s.visa} /></td>

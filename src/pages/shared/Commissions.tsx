@@ -390,6 +390,20 @@ function RecordEditor({ value, data, lk, caps, onClose }: { value: Partial<Commi
   const [tiers, setTiers] = useState<Record<string, { raw: string; kind: ValueKind; value: string; currency: string; note: string }>>({});
   const [internal, setInternal] = useState({ receivedRaw: '', receivedKind: 'percent' as ValueKind, receivedValue: '', marginRaw: '', marginKind: 'percent' as ValueKind, marginValue: '', notes: '' });
   const [busy, setBusy] = useState(false);
+  // Add a country without leaving the form (same rule as the Countries tab: Commission · Edit).
+  const [newCountry, setNewCountry] = useState<string | null>(null);
+  const addCountry = async () => {
+    const name = (newCountry ?? '').trim();
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (name.length < 2 || !supabase) return;
+    const existing = data.countries.find((c) => c.id === id || c.name.trim().toLowerCase() === name.toLowerCase());
+    if (existing) { setR((x) => ({ ...x, countryId: existing.id })); setNewCountry(null); return; }
+    const res = await supabase.from('commission_countries').insert({ id, name }).select();
+    if (res.error || !(res.data ?? []).length) return toast.error('Country not added', res.error ? serverMessage(res.error) : 'You do not have permission to add countries.');
+    toast.success('Country added', name);
+    setR((x) => ({ ...x, countryId: id }));
+    setNewCountry(null);
+  };
   useEffect(() => {
     if (!value) return;
     setR(value);
@@ -433,7 +447,18 @@ function RecordEditor({ value, data, lk, caps, onClose }: { value: Partial<Commi
       footer={<><Button variant="secondary" onClick={() => onClose()}>Cancel</Button><Button disabled={busy || !ok} onClick={save}>{busy ? 'Saving…' : 'Save record'}</Button></>}>
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="Country" required><Select value={r.countryId ?? ''} onChange={(e) => setR({ ...r, countryId: e.target.value })}><option value="">Choose</option>{data.countries.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+          <Field label="Country" required>
+            {newCountry === null ? (<>
+              <Select value={r.countryId ?? ''} onChange={(e) => setR({ ...r, countryId: e.target.value })}><option value="">Choose</option>{data.countries.map((c) => <option key={c.id} value={c.id}>{c.name}{c.active ? '' : ' (inactive)'}</option>)}</Select>
+              <button type="button" className="mt-1 text-xs font-semibold text-rust hover:underline" onClick={() => setNewCountry('')}>+ Add a new country</button>
+            </>) : (
+              <div className="flex gap-2">
+                <Input value={newCountry} maxLength={80} autoFocus placeholder="e.g. Canada" onChange={(e) => setNewCountry(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addCountry(); } if (e.key === 'Escape') setNewCountry(null); }} />
+                <Button size="sm" icon={Plus} disabled={newCountry.trim().length < 2} onClick={() => void addCountry()}>Add</Button>
+                <Button size="sm" variant="ghost" onClick={() => setNewCountry(null)}>Cancel</Button>
+              </div>
+            )}
+          </Field>
           <Field label="University" required className="sm:col-span-2"><Input value={r.universityName ?? ''} maxLength={200} onChange={(e) => setR({ ...r, universityName: e.target.value })} /></Field>
           <Field label="Intake"><Input value={r.intake ?? ''} maxLength={200} onChange={(e) => setR({ ...r, intake: e.target.value })} /></Field>
           <Field label="Level"><Input value={r.studyLevel ?? ''} maxLength={40} onChange={(e) => setR({ ...r, studyLevel: e.target.value })} placeholder="UG / PG" /></Field>

@@ -78,7 +78,8 @@ select pg_temp.check(pg_temp.people(:cbo, 'assign') = 'Sid SIRM' and pg_temp.peo
 select pg_temp.check(pg_temp.people(:sirm, 'assign') = 'Pam PSO2,Pat PSO1,Pia PO' and pg_temp.people(:sirm, 'escalate') = 'Cara CBO', 'Senior IRM: assigns to PO and PSOs; escalates to CBO');
 select pg_temp.check(pg_temp.people(:po, 'assign') = '-' and pg_temp.people(:po, 'escalate') = 'Sid SIRM', 'Partnership Officer: no Application Executive by default; escalates to Senior IRM');
 select pg_temp.check(pg_temp.people(:ps1, 'assign') = 'Abe AE1' and pg_temp.people(:ps1, 'escalate') = 'Sid SIRM', 'PSO 1: assigns only to own AE; escalates to Senior IRM');
-select pg_temp.check(pg_temp.people(:ae1, 'assign') = '-' and pg_temp.people(:ae1, 'escalate') = 'Pat PSO1,Pia PO', 'AE 1: escalates to own PSO, then the Partnership Officer');
+-- 0088: an AE also reaches every Partner Success Officer under the same Senior IRM.
+select pg_temp.check(pg_temp.people(:ae1, 'assign') = '-' and pg_temp.people(:ae1, 'escalate') = 'Pam PSO2,Pat PSO1,Pia PO', 'AE 1: escalates to the PSOs, then the Partnership Officer');
 select pg_temp.check(pg_temp.people(:hr, 'assign') = '-', 'HR (outside the line) assigns to nobody by default');
 select pg_temp.trusted();
 

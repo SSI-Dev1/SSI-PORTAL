@@ -4,7 +4,7 @@
 // dialog prefilled from the registration. The database enforces who may do each step (0030).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, ClipboardCopy, Download, ExternalLink, FileText, History, Link2, Mail, MessageSquareWarning, Plus, RefreshCw, Send, ShieldOff, UserPlus, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ClipboardCopy, Download, ExternalLink, FileText, Trash2, History, Link2, Mail, MessageSquareWarning, Plus, RefreshCw, Send, ShieldOff, UserPlus, XCircle } from 'lucide-react';
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, FilterSelect, Input, Modal, PageHeader, Pagination, SearchInput, Segmented, Table, Tabs, Textarea, usePaged } from '../../components/ui';
 import { KPI } from '../../components/hr';
 import { useToast } from '../../components/feedback';
@@ -15,6 +15,7 @@ import { PartnerDialog, CredentialsOnce, createdAccount, type CreatedAccount } f
 import { serverMessage } from '../../data/hr';
 import { AGREEMENT_STATUS, AgreementPanel, AgreementTemplatesModal, type AgreementStatus } from './RegistrationAgreement';
 import { cn, matches } from '../../lib/utils';
+import { PermanentDeleteDialog, useCanPermanentlyDelete } from '../../components/PermanentDelete';
 
 type Status = 'link_generated' | 'in_progress' | 'submitted' | 'in_review' | 'changes_requested' | 'approved' | 'rejected' | 'activated';
 interface Registration {
@@ -281,6 +282,9 @@ function DetailsModal({ reg, staffName, onClose, onLink, reload }: {
   const [rev, setRev] = useState<number | 'current'>('current');
   const [dialog, setDialog] = useState<'changes' | 'reject' | 'approve' | 'create' | null>(null);
   const [created, setCreated] = useState<CreatedAccount | null>(null);
+  // Super Admin only (the server checks again; an activated registration is blocked — delete the client first).
+  const canDelete = useCanPermanentlyDelete() && !session?.previewOf;
+  const [deleting, setDeleting] = useState(false);
   const loadExtra = useCallback(async () => {
     if (!supabase) return;
     const [ev, rv] = await Promise.all([
@@ -338,6 +342,7 @@ function DetailsModal({ reg, staffName, onClose, onLink, reload }: {
       <Modal open onClose={onClose} size="xl" title={reg.company_name} subtitle={`${reg.reference} · ${STATUS[reg.status].label}${reg.submitted_at ? ` · submitted ${fmt(reg.submitted_at)}` : ''}`}
         footer={<div className="flex w-full flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-2">
+            {canDelete && <Button size="sm" variant="ghost" icon={Trash2} className="text-red-600" onClick={() => setDeleting(true)}>Delete</Button>}
             {(reg.status === 'link_generated' || reg.status === 'in_progress' || reg.status === 'changes_requested') && <>
               <Button size="sm" variant="secondary" icon={RefreshCw} onClick={async () => { const r = await rpc<{ token: string; expires_at: string }>('regenerate_registration_link', { p_id: reg.id, p_days: 14 }); if (!r.ok) return toast.error('Not regenerated', r.error); onLink(r.data.token, r.data.expires_at, reg.status === 'changes_requested' ? 'changes' : 'invite'); void reload(); }}>New link</Button>
               {reg.link_status === 'active' && <Button size="sm" variant="ghost" icon={ShieldOff} onClick={() => void act('revoke_registration_link', { p_id: reg.id, p_reason: 'Revoked from registration details' }, 'Link revoked')}>Revoke link</Button>}
@@ -425,6 +430,8 @@ function DetailsModal({ reg, staffName, onClose, onLink, reload }: {
       <PartnerDialog open={dialog === 'create'} onClose={() => setDialog(null)} initial={prefill} registrationId={reg.id}
         onCreated={async (email, password, delivery) => { setDialog(null); setCreated(createdAccount(`${prefill.contactName || 'Partner Admin'}'s login`, email, password, delivery)); void reload(); void loadExtra(); }} />
       <CredentialsOnce data={created} onClose={() => setCreated(null)} />
+      {deleting && <PermanentDeleteDialog kind="partner_registration" ids={[reg.id]} onClose={() => setDeleting(false)}
+        onDeleted={() => { setDeleting(false); toast.success('Registration deleted', reg.company_name); void reload(); onClose(); }} />}
     </>
   );
 }

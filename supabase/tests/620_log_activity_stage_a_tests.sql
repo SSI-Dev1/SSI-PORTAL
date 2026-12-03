@@ -123,11 +123,14 @@ select pg_temp.trusted();
 update public.employees set reporting_manager_id = :pso where id = :at;
 update public.employees set reporting_manager_id = :sirm where id in (:pso, :po);
 select pg_temp.act_as(:at);
-select pg_temp.check((select string_agg(id::text || ':' || level, ',' order by level) from public.record_task_people(p_preference => :p1) where kind = 'escalate') = :pso || ':1,' || :po || ':2',
-  'escalate list: my PSO, then the Partnership Officer; not the Senior IRM');
+-- 0089 role matrix: an Application Executive escalates to the PSOs and Partnership Officers (level 1) and the Senior IRM (level 2).
+select pg_temp.check(exists (select 1 from public.record_task_people(p_preference => :p1) where kind = 'escalate' and id = :pso and level = 1)
+  and exists (select 1 from public.record_task_people(p_preference => :p1) where kind = 'escalate' and id = :po and level = 1)
+  and exists (select 1 from public.record_task_people(p_preference => :p1) where kind = 'escalate' and id = :sirm and level = 2),
+  'escalate list: PSO and Partnership Officer, then the Senior IRM');
 select pg_temp.check(not exists (select 1 from public.record_task_people(p_preference => :p1) where kind = 'assign'), 'an Application Executive has no one to assign to');
 select public.create_record_task('escalation', null, null, 'Offer still not issued', null, :pso, 'High', public.company_today(), p_reason => 'University silent for three weeks after chase', p_preference => :p1) as e1 \gset
-select pg_temp.denied($q$select public.create_record_task('escalation', null, 'la-a1', 'X title', null, 'd0000000-0000-4000-8000-000000000ca3', 'High', public.company_today(), p_reason => 'a long enough reason here')$q$, 'skipping to the Senior IRM refused', '%next level%');
+select pg_temp.denied($q$select public.create_record_task('escalation', null, 'la-a1', 'X title', null, 'd0000000-0000-4000-8000-000000000ca1', 'High', public.company_today(), p_reason => 'a long enough reason here')$q$, 'escalating to yourself refused', '%cannot escalate%');
 select pg_temp.act_as(:pso);
 select public.create_record_task('task', null, 'la-a1', 'Collect bank statement', null, :at, 'Normal', public.company_today(), p_request => gen_random_uuid()) as t1 \gset
 select pg_temp.check((select assigned_to = :at and status = 'Assigned' from public.tasks where id = :'t1'), 'PSO assigns down to their Application Executive');

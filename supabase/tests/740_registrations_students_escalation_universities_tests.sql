@@ -96,9 +96,9 @@ insert into public.employees (id, employee_code, designation_id, department_id, 
   (:ae1, 'E-06', 'application_team', 'applications', '2025-01-01', 'Active', 'standard', :ps1);
 select pg_temp.act_as(:ae1);
 select pg_temp.check(public.can_escalate_to(:ps2) and public.can_escalate_to(:ps1), 'AE can escalate to own PSO and the other PSO');
-select pg_temp.check(not public.can_escalate_to(:sirm), 'AE still cannot skip to the Senior IRM');
+select pg_temp.check(public.can_escalate_to(:sirm), 'AE can also escalate to the Senior IRM (0089 role matrix)');
 select pg_temp.act_as(:ps1);
-select pg_temp.check(not public.can_escalate_to(:ps2), 'a PSO cannot escalate sideways to another PSO');
+select pg_temp.check(not public.can_escalate_to(:ps2), 'a PSO cannot escalate sideways to another PSO (assigns instead)');
 
 \echo '== D. University Partnerships process flow'
 select pg_temp.act_as(:super);

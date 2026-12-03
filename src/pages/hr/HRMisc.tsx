@@ -181,7 +181,7 @@ export function HRSettings() {
               </tr>
             ))}
           </Table>
-          <p className="p-4 text-xs text-ink-mute">Unfinished sessions close automatically at midnight (company time), or at the next-day cutoff for overnight shifts, and wait for review. Flexible shifts are never marked late; an early checkout is a day below the required hours. The monthly Saturday off is chosen in the Holiday Calendar.</p>
+          <p className="p-4 text-xs text-ink-mute">Unfinished sessions close automatically at midnight (company time), or at the next-day cutoff for overnight shifts, and wait for review. Flexible shifts are never marked late; an early checkout is a day below the required hours. The monthly Saturday off is chosen in the Holiday Calendar. Weekly-off rules set by Admin in Leave Configuration take precedence over a shift's working days.</p>
         </Card>
       )}
       {tab === 'departments' && (

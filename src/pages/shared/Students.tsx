@@ -4,7 +4,7 @@ import {
   Download, Eye, FilePlus2, FileSpreadsheet, FileText, History, ListChecks, MoreHorizontal, PauseCircle, Pencil, Plus, Trash2, UserPlus, Users, XCircle,
   X,
 } from 'lucide-react';
-import { Alert, Avatar, Button, Card, EmptyState, Menu, PageHeader, Pagination, SearchInput, Table } from '../../components/ui';
+import { Alert, Avatar, Button, Card, EmptyState, FilterSelect, Menu, PageHeader, Pagination, SearchInput, Table } from '../../components/ui';
 import { useConfirm, useToast } from '../../components/feedback';
 import { StudentForm } from '../../components/forms/StudentForm';
 import { ApplicationForm } from '../../components/forms/ApplicationForm';
@@ -117,8 +117,11 @@ export default function Students() {
       />
 
       {/* Filters (student sheet columns), shared with Applications. */}
+      {/* Application priority: unique students with at least one application of that priority (each student once). */}
       <RecordFilterPanel fl={fl} opts={opts}
-        agents={staff ? [{ value: 'direct', label: 'Direct' }, ...scoped.partners.filter((p) => !p.internal).map((p) => ({ value: p.id, label: p.name }))] : null} />
+        agents={staff ? [{ value: 'direct', label: 'Direct' }, ...scoped.partners.filter((p) => !p.internal).map((p) => ({ value: p.id, label: p.name }))] : null}
+        extra={<FilterSelect label="All Priorities" value={fl.draft.priority ?? ''} onChange={(v) => fl.set('priority', v)}
+          options={[{ value: 'priority_1', label: 'Priority 1' }, { value: 'other', label: 'Other Option' }]} />} />
 
       {(stats.error || dash.error) && <Alert tone="error" className="mb-4">{stats.error || dash.error}</Alert>}
 

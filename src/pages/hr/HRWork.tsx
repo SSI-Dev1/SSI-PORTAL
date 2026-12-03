@@ -103,7 +103,7 @@ export function WorkAssignments() {
           }))} />
           <Button icon={Plus} disabled={assignable.length === 0} onClick={() => setEditing({ priority: 'Normal', due: `${weekEnd}T12:30:00.000Z` })}>Create assignment</Button>
         </>} />
-      {assignable.length === 0 && <Alert tone="info" className="mb-4">Work is assigned down the reporting hierarchy, to employees who report directly to you. Nobody reports to you yet.</Alert>}
+      {assignable.length === 0 && <Alert tone="info" className="mb-4">Your role has no one to assign work to (Application Executives escalate instead).</Alert>}
       <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <KPI icon={Briefcase} label="Open assignments" value={open.length} onClick={() => setStatus('open')} />
         <KPI icon={XCircle} tone="red" label="Overdue" value={overdue.length} onClick={() => setStatus('overdue')} />
@@ -253,7 +253,7 @@ function AssignmentDialog({ value, onClose }: { value: Partial<Assignment> | nul
   );
 }
 
-/** 0079: escalate work upward from My Assigned Tasks — to the next level only (the server checks again). */
+/** Escalate work from My Assigned Tasks — to the roles the permission matrix allows (0089; the server checks again). */
 function EscalateTaskDialog({ value, onClose }: { value: Assignment | null; onClose: () => void }) {
   const { call } = useHR();
   const [people, setPeople] = useState<{ id: string; full_name: string; designation: string | null; level: number }[] | null>(null);
@@ -267,7 +267,7 @@ function EscalateTaskDialog({ value, onClose }: { value: Assignment | null; onCl
     void supabase.rpc('my_task_people').then(({ data }) => {
       const list = ((data ?? []) as { id: string; full_name: string; designation: string | null; kind: string; level: number }[]).filter((p) => p.kind === 'escalate');
       setPeople(list);
-      if (list[0]) setF((x) => ({ ...x, to: list[0].id }));
+      if (list.length === 1) setF((x) => ({ ...x, to: list[0].id }));
     });
   }, [value]);
   const valid = !!f.to && f.reason.trim().length >= 10 && f.details.trim().length >= 10;
@@ -282,11 +282,12 @@ function EscalateTaskDialog({ value, onClose }: { value: Assignment | null; onCl
   return (
     <Modal open={!!value} onClose={onClose} title="Escalate upward" subtitle={value?.title} dirty={!!f.reason || !!f.details}
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button icon={ArrowUpRight} loading={busy} disabled={!valid || busy} onClick={() => void save()}>Escalate</Button></>}>
-      {people !== null && people.length === 0 ? <Alert tone="info">You are at the top of the reporting hierarchy — there is no one to escalate to.</Alert> : (
+      {people !== null && people.length === 0 ? <Alert tone="info">Your role has no higher role to escalate to.</Alert> : (
         <div className="space-y-4">
-          <Field label="Escalate to" required hint="The next level above you in the reporting hierarchy.">
+          <Field label="Escalate to" required hint="The senior roles your role may escalate to.">
             <Select value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} disabled={!people}>
-              {(people ?? []).map((p) => <option key={p.id} value={p.id}>{p.full_name} · {p.designation ?? ''}{p.level === 1 ? ' · your reporting manager' : ''}</option>)}
+              {(people?.length ?? 0) > 1 && <option value="">Choose an employee</option>}
+              {(people ?? []).map((p) => <option key={p.id} value={p.id}>{p.full_name} · {p.designation ?? ''}</option>)}
             </Select>
           </Field>
           <Field label="Escalation reason" required><Input value={f.reason} maxLength={2000} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="e.g. University portal blocks the upload" /></Field>

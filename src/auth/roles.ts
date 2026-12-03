@@ -100,6 +100,8 @@ export const ADMIN_ROUTE_MODULE: Record<string, StaffModule | 'users'> = {
   updates: 'updates',
   reports: 'reports',
   users: 'users',
+  // 0089: Leave Configuration — Admin (Super Admin) only, like User Management.
+  'leave-settings': 'users',
 };
 
 // ------------------------------------------------------------------ partner employees

@@ -50,8 +50,9 @@ select pg_temp.act_as(:mgr);
 select public.save_assignment(null, 'Prepare partner pitch deck', 'For the March roadshow', :po, 'High', '2026-12-15 18:00+05:30', '2026-12-01') as a1 \gset
 select pg_temp.check((select kind = 'assignment' and status = 'Assigned' and assigned_by = :mgr and assigned_to = :po and progress = 0 from public.tasks where id = :'a1'),
   'a manager assigns work to their team member');
-select pg_temp.denied(format($$select public.save_assignment(null, 'Outside team', null, %L, 'Normal', now() + interval '2 days')$$, :pso),
-  'a manager cannot assign outside their team', '%your team%');
+-- 0089: roles of the permission matrix assign by role (a Senior IRM to any PSO); outside it the server still refuses.
+select pg_temp.denied(format($$select public.save_assignment(null, 'Outside team', null, %L, 'Normal', now() + interval '2 days')$$, :super),
+  'a manager cannot assign to someone their role does not cover', '%cannot assign%');
 select pg_temp.denied(format($$select public.save_assignment(null, 'x', null, %L, 'Normal', now() + interval '2 days')$$, :po), 'title needs 3+ characters', '%3 to 300%');
 select pg_temp.trusted();
 select pg_temp.check(exists (select 1 from public.notifications where user_id = :po and title like 'New work assigned:%'), 'the assignee is notified');
@@ -82,7 +83,7 @@ select pg_temp.act_as(:hr);
 select pg_temp.check((select count(*) from public.tasks where id = :'a1') = 1, 'HR sees every assignment');
 -- 0079: HR sees every assignment but assigns only down its own reporting line.
 select pg_temp.denied(format($$select public.save_assignment(null, 'Update HR policy acknowledgement', null, %L, 'Normal', now() + interval '5 days')$$, :pso),
-  'HR cannot assign outside its reporting line (hierarchy)', '%your team%');
+  'HR cannot assign outside its reporting line (hierarchy)', '%cannot assign%');
 
 select pg_temp.act_as(:mgr);
 select public.update_assignment_progress(:'a1', 'In Progress', 80, 'Reopened for changes');

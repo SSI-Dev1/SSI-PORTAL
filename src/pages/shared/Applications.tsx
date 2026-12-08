@@ -23,7 +23,7 @@ import { useConfirm } from '../../components/feedback';
 import { PermanentDeleteDialog } from '../../components/PermanentDelete';
 import { PriorityBadge, PrioritySelector, SheetApplicationModal, StatCard, TrackingBadge } from '../../components/RecordsUI';
 import {
-  TRACKING_LABELS, fetchAllRecords, priorityLabel, studentNo, threadOf, trackingLabel, useAppliedFilters, useApplicationDashboard, useFilterOptions,
+  TRACKING_LABELS, fetchAllRecords, fetchRecord, priorityLabel, studentNo, threadOf, trackingLabel, useAppliedFilters, useApplicationDashboard, useFilterOptions,
   type AppRecord,
 } from '../../lib/appRecords';
 
@@ -59,7 +59,8 @@ export default function Applications() {
     const o = params.get('open');
     const n = params.get('new');
     const c = params.get('chat');
-    if (o) setOpenId(o);
+    if (o?.startsWith('p:')) void fetchRecord(o).then((r) => r && setSheet(r));
+    else if (o) setOpenId(o);
     if (n) setFormOpen(true);
     if (c) openChat(c);
     if (o || n || c) {
@@ -273,7 +274,7 @@ export default function Applications() {
         </Card>
       )}
 
-      <ApplicationForm open={formOpen} onClose={() => setFormOpen(false)} onSaved={(id) => { void dash.reload(); setOpenId(id); }} />
+      <ApplicationForm open={formOpen} onClose={() => setFormOpen(false)} onSaved={(id) => { void dash.reload(); if (id.startsWith('p:')) void fetchRecord(id).then((r) => r && setSheet(r)); else setOpenId(id); }} />
       <ApplicationDetailsModal app={scoped.applications.find((a) => a.id === openId)} onClose={() => setOpenId(undefined)} />
       {deletingSheet && <PermanentDeleteDialog kind="imported_application" ids={[deletingSheet.preference_id!]} onClose={() => setDeletingSheet(null)}
         onDeleted={() => { setDeletingSheet(null); void dash.reload(); }} />}

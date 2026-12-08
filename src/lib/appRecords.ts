@@ -321,3 +321,10 @@ export function useAppRecord(recordId: string | undefined) {
   useRealtimeBump(['applications', 'student_university_preferences'], () => void load());
   return { rec, reload: load };
 }
+
+/** One application record (either kind) by its record id, e.g. right after adding it. */
+export async function fetchRecord(recordId: string): Promise<AppRecord | null> {
+  if (!supabase) return null;
+  const { data } = await supabase.from('application_records').select('*').eq('record_id', recordId).maybeSingle();
+  return (data ?? null) as AppRecord | null;
+}

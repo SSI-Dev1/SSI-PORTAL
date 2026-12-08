@@ -410,7 +410,7 @@ function AssessmentDetail({ row, name, onClose, onEdit, onChanged }: { row: Row;
       </div>
       {deleting && <PermanentDeleteDialog kind="assessment" ids={[row.id]} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); toast.success('Profile assessment deleted', name); onChanged(); onClose(); }} />}
       <RecordTaskModal open={task} onClose={() => setTask(false)} assessmentId={row.id} recordLabel={`Profile Assessment · ${name}`} onSaved={() => setTaskRev((n) => n + 1)} />
-      {appFor && <ApplicationForm open onClose={() => setAppFor(null)} studentId={appFor} courseId={row.course_id ?? undefined} onSaved={(id) => void linked(id)} />}
+      {appFor && <ApplicationForm crm open onClose={() => setAppFor(null)} studentId={appFor} courseId={row.course_id ?? undefined} onSaved={(id) => void linked(id)} />}
     </Modal>
   );
 }

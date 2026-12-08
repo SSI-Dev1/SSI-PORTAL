@@ -2,7 +2,8 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, ClipboardList, ExternalLink, History, ListChecks, MessageSquare, type LucideIcon } from 'lucide-react';
-import { Badge, Button, Card, Field, Modal, SelectMenu, Textarea, type SelectOption } from './ui';
+import { Badge, Button, Card, Field, Input, Modal, Select, SelectMenu, Textarea, type SelectOption } from './ui';
+import { supabase } from '../auth/auth';
 import { ApplicationActivityModal } from './ApplicationActivity';
 import { GuidedWorkflow } from './GuidedWorkflow';
 import { LogActivityModal, activityAppOf, canLogActivity } from './StudentActivity';
@@ -207,12 +208,13 @@ export function SheetApplicationModal({ record, opts, base, onClose, onSaved }: 
   const [task, setTask] = useState(false);
   const [activity, setActivity] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const [aggOpen, setAggOpen] = useState(false);
   if (!record) return null;
   const thread = threadOf(record);
   const label = `${record.student_name} — ${record.university ?? 'University'}${record.programme ? ` · ${record.programme}` : ''}`;
   return (
     <>
-      <Modal open onClose={onClose} size="lg" title={record.student_name} subtitle={`${studentNo(record.student_no)} · imported application`}
+      <Modal open onClose={onClose} size="lg" title={record.student_name} subtitle={`${studentNo(record.student_no)} · application`}
         headerActions={<>
           <Button size="sm" variant="secondary" icon={MessageSquare} onClick={() => openChat(thread)}>Messages</Button>
           {canLogActivity(session) && <Button size="sm" variant="secondary" icon={ClipboardList} onClick={() => setLogOpen(true)}>Log Activity</Button>}
@@ -232,11 +234,15 @@ export function SheetApplicationModal({ record, opts, base, onClose, onSaved }: 
             <Row label="Country">{record.country ? `${countryFlag[record.country] ?? ''} ${record.country}` : '—'}</Row>
             <Row label="Intake">{record.intake ?? '—'}</Row>
             <Row label="Agent">{record.partner_internal ? 'Direct' : record.partner_name ?? '—'}</Row>
+            <Row label="Applied through">
+              {record.aggregator ?? 'Not recorded'}
+              {canEditTracking(session) && <button type="button" onClick={() => setAggOpen(true)} className="ml-2 text-xs font-semibold text-rust hover:underline">Change</button>}
+            </Row>
             <Row label="Submitted">{record.submitted ? `Yes${record.applied_on ? ` · ${formatDate(record.applied_on)}` : ''}` : 'No'}</Row>
             <Row label="Status in the sheet">{record.status_label}</Row>
           </div>
           <div className="rounded-xl border border-line bg-canvas/40 p-3 text-xs text-ink-soft">
-            This application came from the student data import. Its university and course are kept as written in the sheet.
+            Its university and course are kept as written (from the student data import or as entered when it was added).
             Use Messages to talk to the agent and share documents for this application; Log Activity shows its full history.
           </div>
         </div>
@@ -246,9 +252,48 @@ export function SheetApplicationModal({ record, opts, base, onClose, onSaved }: 
         <RecordTaskHistory studentId={record.student_id} />
       </Modal>
       <RecordTaskModal open={task} onClose={() => setTask(false)} preferenceId={record.preference_id} recordLabel={label} onSaved={onSaved} />
+      {aggOpen && <AggregatorModal record={record} known={opts?.aggregators ?? []} onClose={() => setAggOpen(false)} onSaved={onSaved} />}
       <ApplicationActivityModal threadId={activity ? thread : null} label={`${studentNo(record.student_no)} · ${label}`} onClose={() => setActivity(false)}
         onLog={canLogActivity(session) ? () => { setActivity(false); setLogOpen(true); } : undefined} />
       {logOpen && <LogActivityModal studentId={record.student_id} apps={[]} fixed={activityAppOf(record)} title="Log Activity" onClose={() => setLogOpen(false)} />}
     </>
+  );
+}
+
+/** Change Direct / aggregator on an application (0090; history kept in its Activity History). */
+function AggregatorModal({ record, known, onClose, onSaved }: { record: AppRecord; known: string[]; onClose: () => void; onSaved?: () => void }) {
+  const toast = useToast();
+  const list = [...new Set(known.filter((a) => a && a.toLowerCase() !== 'direct'))].sort((a, b) => a.localeCompare(b));
+  const cur = record.aggregator ?? '';
+  const [v, setV] = useState(cur && cur !== 'Direct' && !list.includes(cur) ? '__other__' : cur);
+  const [other, setOther] = useState(cur && cur !== 'Direct' && !list.includes(cur) ? cur : '');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const value = v === '__other__' ? other.trim() : v;
+  const save = async () => {
+    if (!supabase || !value) return;
+    setBusy(true);
+    const { error } = await supabase.rpc('set_application_aggregator', { p_record: record.record_id, p_aggregator: value, p_note: note.trim() || null });
+    setBusy(false);
+    if (error) return toast.error('Not saved', error.message);
+    toast.success('Updated', `Applied through: ${value}`);
+    onSaved?.(); onClose();
+  };
+  return (
+    <Modal open onClose={onClose} size="sm" title="Applied through" subtitle={`${record.university ?? 'Application'}${record.programme ? ` · ${record.programme}` : ''}`}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={busy} disabled={!value || value === cur || busy} onClick={() => void save()}>Save</Button></>}>
+      <div className="space-y-4">
+        <Field label="Direct or aggregator" required>
+          <Select value={v} onChange={(e) => setV(e.target.value)} aria-label="Direct or aggregator">
+            <option value="">Select…</option>
+            <option value="Direct">Direct</option>
+            {list.map((a) => <option key={a} value={a}>{a}</option>)}
+            <option value="__other__">Another aggregator…</option>
+          </Select>
+        </Field>
+        {v === '__other__' && <Field label="Aggregator name" required><Input maxLength={200} value={other} onChange={(e) => setOther(e.target.value)} /></Field>}
+        <Field label="Note" hint="Optional — kept in the Activity History"><Textarea rows={2} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+      </div>
+    </Modal>
   );
 }

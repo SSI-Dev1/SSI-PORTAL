@@ -41,7 +41,7 @@ import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../c
 import { PriorityBadge, SheetApplicationModal, TrackingBadge } from '../../components/RecordsUI';
 import { AttachmentCard } from '../../components/AppFilesUI';
 import { useApplicationFiles } from '../../lib/appFiles';
-import { priorityLabel, studentNo, threadOf, trackingLabel, useApplicationDashboard, useFilterOptions, useTrackingLog, type AppRecord, type TrackingKind } from '../../lib/appRecords';
+import { fetchRecord, priorityLabel, studentNo, threadOf, trackingLabel, useApplicationDashboard, useFilterOptions, useTrackingLog, type AppRecord, type TrackingKind } from '../../lib/appRecords';
 
 type Tab = 'overview' | 'applications' | 'documents';
 
@@ -362,7 +362,7 @@ export default function StudentProfile() {
       {tab === 'documents' && <StudentApplicationFiles studentId={s.id} studentName={fullName(s)} refs={new Map(records.filter((r) => r.application_id).map((r) => [r.application_id!, `${r.application_ref ?? ''} · ${r.university ?? ''}`]))} />}
 
       <StudentForm open={edit} onClose={() => setEdit(false)} student={s} />
-      <ApplicationForm open={newApp} onClose={() => setNewApp(false)} studentId={s.id} onSaved={(aid) => { setTab('applications'); setOpenApp(aid); }} />
+      <ApplicationForm open={newApp} onClose={() => setNewApp(false)} studentId={s.id} onSaved={(aid) => { setTab('applications'); void recs.reload(); if (aid.startsWith('p:')) void fetchRecord(aid).then((r) => r && setSheet(r)); else setOpenApp(aid); }} />
       <DocumentUpload open={upload} onClose={() => { setUpload(false); }} studentId={s.id} />
       <ApplicationDetailsModal app={scoped.applications.find((a) => a.id === openApp)} onClose={() => setOpenApp(undefined)} />
       {logOpen && <LogActivityModal studentId={s.id} apps={activityApps} title="Log Activity" onClose={() => setLogOpen(false)} />}

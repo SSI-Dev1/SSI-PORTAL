@@ -104,6 +104,7 @@ PSQL=(psql -h "$DIR" -p "$PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -q)
 "${PSQL[@]}" -f migrations/0087_filter_options_speed.sql
 "${PSQL[@]}" -f migrations/0088_registrations_students_escalation_universities.sql
 "${PSQL[@]}" -f migrations/0089_role_matrix_leave_config_timeline.sql
+"${PSQL[@]}" -f migrations/0090_application_entry_aggregator.sql
 "${PSQL[@]}" -f seed.sql
 "${PSQL[@]}" -f tests/10_rls_tests.sql
 "${PSQL[@]}" -f tests/20_account_tests.sql
@@ -185,6 +186,7 @@ PSQL=(psql -h "$DIR" -p "$PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -q)
 "${PSQL[@]}" -f tests/730_filter_options_speed_tests.sql
 "${PSQL[@]}" -f tests/740_registrations_students_escalation_universities_tests.sql
 "${PSQL[@]}" -f tests/750_role_matrix_leave_config_timeline_tests.sql
+"${PSQL[@]}" -f tests/760_application_entry_aggregator_tests.sql
 # Optional: an extra local-only SQL file (e.g. a real-data import check that is never committed).
 if [ -n "${EXTRA_SQL:-}" ]; then "${PSQL[@]}" -f "$EXTRA_SQL"; fi
 # Optional: dump the imported CourseFinder records for scripts/verify-coursefinder.py.

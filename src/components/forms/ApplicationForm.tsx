@@ -10,23 +10,31 @@ import type { Application, AppStatus } from '../../data/types';
 import { appStatusTone, countryFlag, fullName, money } from '../../lib/utils';
 import { OptionalDocumentsPicker } from '../AppFilesUI';
 import { uploadApplicationFile, type PendingFile } from '../../lib/appFiles';
+import { canEditTracking } from '../RecordsUI';
+import { SheetApplicationForm } from './SheetApplicationForm';
 
 const isOpen = (a: Application) => a.status !== 'Visa Refused';
 const sameIntake = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-export function ApplicationForm({
+type FormProps = { open: boolean; onClose: () => void; studentId?: string; courseId?: string; onSaved?: (id: string) => void };
+
+/**
+ * New application. SSI GLOBAL staff with Students / Applications add it in the same format as the existing
+ * applications (0090, SheetApplicationForm; onSaved receives its record id "p:…"). Partner logins — and `crm`
+ * callers that need a CRM application id (Profile Assessment linking) — keep the CRM form.
+ */
+export function ApplicationForm({ crm, ...props }: FormProps & { crm?: boolean }) {
+  const { session } = useStore();
+  return !crm && canEditTracking(session) ? <SheetApplicationForm {...props} /> : <CrmApplicationForm {...props} />;
+}
+
+function CrmApplicationForm({
   open,
   onClose,
   studentId,
   courseId,
   onSaved,
-}: {
-  open: boolean;
-  onClose: () => void;
-  studentId?: string;
-  courseId?: string;
-  onSaved?: (id: string) => void;
-}) {
+}: FormProps) {
   const { actions } = useStore();
   const scoped = useScoped();
   const lk = useLookup();

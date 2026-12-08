@@ -50,7 +50,12 @@ export default function ApplicationFormDemo() {
       setLog((l) => [...l, `created ${id.slice(0, 8)}`]);
       return { ok: true, id };
     };
-    return { db, session: { role: 'client', userRole: 'partner_admin', userId: 'demo', partnerId: 'demo-p', name: 'Demo', email: '', title: '', permissions: [], partnerModules: [] }, actions: { createApplication }, loading: false, live: 'live', profilesRev: 0 } as unknown as StoreValue;
+    // ?staff=1: an SSI GLOBAL employee with Applications — the form in the existing applications' format (0090).
+    const staff = /[?&]staff=1/.test(window.location.hash);
+    const session = staff
+      ? { role: 'staff', userRole: 'application_manager', userId: 'demo', name: 'Demo', email: '', title: '', permissions: ['applications', 'students'], partnerModules: [] }
+      : { role: 'client', userRole: 'partner_admin', userId: 'demo', partnerId: 'demo-p', name: 'Demo', email: '', title: '', permissions: [], partnerModules: [] };
+    return { db, session, actions: { createApplication }, loading: false, live: 'live', profilesRev: 0 } as unknown as StoreValue;
   }, [tick, apps]);
 
   return (

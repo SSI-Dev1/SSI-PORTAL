@@ -15,9 +15,14 @@ import { uploadThreadFile, type PendingFile } from '../../lib/appFiles';
 
 const OTHER = '__other__';
 
-export function SheetApplicationForm({ open, onClose, studentId, courseId, onSaved }: {
-  open: boolean; onClose: () => void; studentId?: string; courseId?: string; onSaved?: (recordId: string) => void;
-}) {
+type Props = { open: boolean; onClose: () => void; studentId?: string; courseId?: string; onSaved?: (recordId: string) => void };
+
+/** Mounted only while open, so pages that include the form do not load its options until it is used. */
+export function SheetApplicationForm(props: Props) {
+  return props.open ? <SheetApplicationFormBody {...props} /> : null;
+}
+
+function SheetApplicationFormBody({ open, onClose, studentId, courseId, onSaved }: Props) {
   const scoped = useScoped();
   const toast = useToast();
   const { opts } = useFilterOptions();

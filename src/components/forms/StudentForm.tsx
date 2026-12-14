@@ -3,6 +3,7 @@ import { Button, Field, Input, Modal, Select } from '../ui';
 import { useToast } from '../feedback';
 import { useScoped, useStore } from '../../store/store';
 import { COUNTRIES, INTAKES } from '../../data/seed';
+import { intakeChoices } from '../../lib/intakes';
 import type { DocType, Student, StudyLevel } from '../../data/types';
 import { OptionalDocumentsPicker } from '../AppFilesUI';
 import type { PendingFile } from '../../lib/appFiles';
@@ -41,6 +42,7 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
   const [d, setD] = useState<Draft>(empty(scoped.partnerId ?? ''));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [step, setStep] = useState(0);
+  const [typingIntake, setTypingIntake] = useState(false);
   // Optional documents for a new student (saved in the student's Documents once the student exists).
   const [docs, setDocs] = useState<PendingFile[]>([]);
   const [saving, setSaving] = useState(false);
@@ -54,6 +56,7 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
     setD(init);
     setErrors({});
     setStep(0);
+    setTypingIntake(false);
     // Keyed on the record id, not the object: background re-syncs create new objects and
     // must not wipe what the user is typing.
   }, [open, student?.id, scoped.partnerId]);
@@ -240,11 +243,18 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
             </Select>
           </Field>
           <Field label="Preferred intake">
-            <Select value={d.preferredIntake} onChange={(e) => set('preferredIntake', e.target.value)}>
-              {INTAKES.map((i) => (
-                <option key={i}>{i}</option>
-              ))}
-            </Select>
+            {typingIntake ? (
+              <Input autoFocus maxLength={60} value={d.preferredIntake} onChange={(e) => set('preferredIntake', e.target.value)} placeholder="e.g. Mar 2028" />
+            ) : (
+              <Select value={d.preferredIntake} onChange={(e) => set('preferredIntake', e.target.value)}>
+                {intakeChoices([], d.preferredIntake).map((i) => (
+                  <option key={i}>{i}</option>
+                ))}
+              </Select>
+            )}
+            <button type="button" className="mt-1.5 text-xs font-semibold text-rust hover:underline" onClick={() => setTypingIntake((t) => !t)}>
+              {typingIntake ? 'Choose from the list' : '+ Add intake'}
+            </button>
           </Field>
           <Field label="Annual budget">
             <Select value={d.budget} onChange={(e) => set('budget', e.target.value)}>

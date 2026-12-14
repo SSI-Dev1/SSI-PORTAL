@@ -115,7 +115,7 @@ select public.agency_action(:'a1', 'meeting', jsonb_build_object('outcome', 'Agr
 select pg_temp.check(pg_temp.d('po_meetings_fixed') = 1 and (select status = 'done' from public.agency_tasks where id = :'mt'), 'Record Meeting saves the outcome, closes the scheduled meeting, no extra Meeting Fixed');
 select (public.agency_action(:'a2', 'schedule_meeting', jsonb_build_object('attendee', 'Ms Iyer', 'due_date', public.company_today(), 'due_time', '10:00', 'mode', 'visit'), gen_random_uuid()) ->> 'task_id') as vt \gset
 select public.agency_action(:'a2', 'visit', '{"note": "visited office"}'::jsonb, gen_random_uuid());
-select pg_temp.check(pg_temp.d('po_visits_done') = 1 and (select status = 'done' from public.agency_tasks where id = :'vt'), 'Visited Partner: Visits Done +1 and the visit reminder clears');
+select pg_temp.check(pg_temp.d('po_visits_done') = 2 and (select status = 'done' from public.agency_tasks where id = :'vt'), 'Visited Partner: Visits Done +1 (the meeting held above is one too, 0092) and the visit reminder clears');
 select pg_temp.denied(format($$select public.agency_action(%L, 'visit', jsonb_build_object('visit_date', public.company_today() + 1), gen_random_uuid())$$, :'a2'), 'a visit cannot be recorded in advance', '%happened%');
 
 \echo '== TEST 11: notes'

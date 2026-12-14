@@ -11,6 +11,7 @@ import { companyDate, fmtDay } from '../../data/hr';
 import { fullName } from '../../lib/utils';
 import { useFilterOptions } from '../../lib/appRecords';
 import { OptionalDocumentsPicker } from '../AppFilesUI';
+import { intakeChoices } from '../../lib/intakes';
 import { uploadThreadFile, type PendingFile } from '../../lib/appFiles';
 
 const OTHER = '__other__';
@@ -51,7 +52,7 @@ function SheetApplicationFormBody({ open, onClose, studentId, courseId, onSaved 
     const u = c && lists.current.universities.find((x) => x.id === c.universityId);
     setStudent(studentId ?? ''); setPriority(''); setCountry(u?.country ?? ''); setUni(u?.id ?? ''); setUniName('');
     setCourse(c?.id ?? ''); setCourseName(''); setIntake(c?.intakes[0] ?? ''); setAggregator(''); setAggName('');
-    setReceived(companyDate(new Date())); setDocs([]); setErrors({}); setSaving(false);
+    setReceived(companyDate(new Date())); setDocs([]); setErrors({}); setSaving(false); setTypingIntake(false);
     requestId.current = crypto.randomUUID();
   }, [open, studentId, courseId]);
 
@@ -61,7 +62,9 @@ function SheetApplicationFormBody({ open, onClose, studentId, courseId, onSaved 
   const catUni = uni && uni !== OTHER ? scoped.universities.find((u) => u.id === uni) : undefined;
   const courses = catUni ? scoped.courses.filter((c) => c.universityId === catUni.id && (c.active !== false || c.id === course)) : [];
   const catCourse = course && course !== OTHER ? scoped.courses.find((c) => c.id === course) : undefined;
-  const intakeOptions = catCourse ? [...new Set([...catCourse.intakes, ...(intake ? [intake] : [])])] : [];
+  // The course's open intakes first, then the upcoming intakes (this year and the next two); any other is typed (+ Add intake).
+  const intakeOptions = intakeChoices(catCourse?.intakes ?? [], intake);
+  const [typingIntake, setTypingIntake] = useState(false);
   const aggregators = useMemo(() => (opts?.aggregators ?? []).filter((a) => a && a.toLowerCase() !== 'direct').sort((a, b) => a.localeCompare(b)), [opts]);
   const priorities = (opts?.priorities ?? [{ code: 'priority_1', label: 'Priority 1', active: true }, { code: 'other', label: 'Other Option', active: true }]).filter((p) => p.active);
   const dirty = !!(priority || uni || uniName || course || courseName || aggregator || docs.length);
@@ -142,6 +145,9 @@ function SheetApplicationFormBody({ open, onClose, studentId, courseId, onSaved 
             {unis.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
             <option value={OTHER}>Not in the list — type it</option>
           </Select>
+          {uni !== OTHER && (
+            <button type="button" className="mt-1.5 text-xs font-semibold text-rust hover:underline" onClick={() => { setUni(OTHER); setCourse(OTHER); setIntake(''); }}>+ Add university</button>
+          )}
         </Field>
         {uni === OTHER && (
           <Field label="University name" required className="sm:col-span-2">
@@ -162,6 +168,9 @@ function SheetApplicationFormBody({ open, onClose, studentId, courseId, onSaved 
               {uni && <option value={OTHER}>Not in the list — type it</option>}
             </Select>
           )}
+          {uni !== OTHER && course !== OTHER && (
+            <button type="button" className="mt-1.5 text-xs font-semibold text-rust hover:underline" onClick={() => { if (!uni) setUni(OTHER); setCourse(OTHER); }}>+ Add program</button>
+          )}
         </Field>
         {uni !== OTHER && course === OTHER && (
           <Field label="Course name" required>
@@ -169,12 +178,13 @@ function SheetApplicationFormBody({ open, onClose, studentId, courseId, onSaved 
           </Field>
         )}
         <Field label="Program intake" required error={errors.intake}>
-          {intakeOptions.length ? (
+          {!typingIntake ? (
             <Select value={intake} onChange={(ev) => setIntake(ev.target.value)} invalid={!!errors.intake}>
               <option value="">Select intake…</option>
               {intakeOptions.map((i) => <option key={i}>{i}</option>)}
             </Select>
-          ) : <Input maxLength={60} value={intake} onChange={(ev) => setIntake(ev.target.value)} placeholder="e.g. Jan 2027" />}
+          ) : <Input autoFocus maxLength={60} value={intake} onChange={(ev) => setIntake(ev.target.value)} placeholder="e.g. Mar 2028" />}
+          <button type="button" className="mt-1.5 text-xs font-semibold text-rust hover:underline" onClick={() => setTypingIntake((t) => !t)}>{typingIntake ? 'Choose from the list' : '+ Add intake'}</button>
         </Field>
         <Field label="Application received" hint={received ? fmtDay(received) : undefined}>
           <DatePicker value={received} max={today} clearable={false} onChange={setReceived} />

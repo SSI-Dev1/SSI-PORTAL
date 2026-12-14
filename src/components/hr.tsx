@@ -192,8 +192,11 @@ export function ReportForm({ template, draft, onChange, readOnly, metrics, sourc
 
 const PENDING_HELP: Record<string, string> = {
   agency_attempts: 'Contact attempts you logged that no call or completed follow-up has resolved yet.',
-  agency_not_connected: 'Your agencies that are not Connected yet (closed, inactive and onboarded agencies excluded).',
-  agency_followups: 'Your follow-ups, meetings and visits due on or before this day and not done yet.',
+  agency_not_connected: 'Your agencies whose contact status is still Not recorded (closed, inactive and onboarded agencies excluded).',
+  agency_followups: 'Your follow-ups, meetings and visits due on or before this day and not done yet, plus contact attempts from earlier days that no call, completed follow-up or Connected has resolved.',
+  uni_not_recorded: 'Your university partnerships whose status is still Not recorded (onboarded and closed ones excluded).',
+  uni_followups: 'Your university follow-ups due on or before this day and not done yet, plus call attempts from earlier days not resolved yet.',
+  linkedin_not_connected: 'Your LinkedIn prospects that were attempted and are not Connected yet.',
   linkedin_pending: 'Your LinkedIn prospects still Not recorded or Not connected (closed and converted ones excluded). A name-only prospect counts straight away.',
   linkedin_followups: 'Your LinkedIn prospects with a follow-up due on or before this day.',
 };
@@ -219,7 +222,8 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
   const [rev, setRev] = useState(0);
   const ids = (metric?.activity_ids ?? []).map(Number);
   const idKey = ids.join(',');
-  const queue = metric?.kind === 'pending' && !!template && !!date && !!fieldKey;
+  // Team queues (Application Team) list their applications; personal pending counters (they carry `pending`) explain themselves.
+  const queue = metric?.kind === 'pending' && !metric.pending && !!template && !!date && !!fieldKey;
   useEffect(() => {
     if (!open || !supabase) { setRows(null); return; }
     let alive = true;

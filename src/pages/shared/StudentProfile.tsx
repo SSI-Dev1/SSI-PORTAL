@@ -138,7 +138,7 @@ export default function StudentProfile() {
                   {partner?.name}
                 </Link>
               ) : session?.role !== 'client' && (
-                <span className="flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5" />Agent: {partner?.internal ? 'Direct' : partner?.name ?? '—'}</span>
+                <span className="flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5" />Agent: {partner?.internal ? (s.agencyId ? officers?.partner ?? 'Agency List' : 'Direct') : partner?.name ?? '—'}</span>
               )}
             </div>
           </div>

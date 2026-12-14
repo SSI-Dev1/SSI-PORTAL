@@ -52,7 +52,7 @@ function SheetApplicationFormBody({ open, onClose, studentId, courseId, onSaved 
     const u = c && lists.current.universities.find((x) => x.id === c.universityId);
     setStudent(studentId ?? ''); setPriority(''); setCountry(u?.country ?? ''); setUni(u?.id ?? ''); setUniName('');
     setCourse(c?.id ?? ''); setCourseName(''); setIntake(c?.intakes[0] ?? ''); setAggregator(''); setAggName('');
-    setReceived(companyDate(new Date())); setDocs([]); setErrors({}); setSaving(false); setTypingIntake(false);
+    setReceived(companyDate(new Date())); setDocs([]); setErrors({}); setSaving(false); setTypingIntake(false); setTypingCountry(false);
     requestId.current = crypto.randomUUID();
   }, [open, studentId, courseId]);
 
@@ -65,6 +65,7 @@ function SheetApplicationFormBody({ open, onClose, studentId, courseId, onSaved 
   // The course's open intakes first, then the upcoming intakes (this year and the next two); any other is typed (+ Add intake).
   const intakeOptions = intakeChoices(catCourse?.intakes ?? [], intake);
   const [typingIntake, setTypingIntake] = useState(false);
+  const [typingCountry, setTypingCountry] = useState(false);   // a country not in the catalogue (+ Add country)
   const aggregators = useMemo(() => (opts?.aggregators ?? []).filter((a) => a && a.toLowerCase() !== 'direct').sort((a, b) => a.localeCompare(b)), [opts]);
   const priorities = (opts?.priorities ?? [{ code: 'priority_1', label: 'Priority 1', active: true }, { code: 'other', label: 'Other Option', active: true }]).filter((p) => p.active);
   const dirty = !!(priority || uni || uniName || course || courseName || aggregator || docs.length);
@@ -134,10 +135,19 @@ function SheetApplicationFormBody({ open, onClose, studentId, courseId, onSaved 
           </Field>
         )}
         <Field label="Destination country">
-          <Select value={country} onChange={(ev) => { setCountry(ev.target.value); if (catUni && ev.target.value && catUni.country !== ev.target.value) { setUni(''); setCourse(''); setIntake(''); } }}>
-            <option value="">All countries</option>
-            {countries.map((c) => <option key={c} value={c}>{c}</option>)}
-          </Select>
+          {typingCountry ? (
+            <Input autoFocus maxLength={80} value={country} placeholder="e.g. Ireland" onChange={(ev) => {
+              setCountry(ev.target.value);
+              if (catUni && catUni.country !== ev.target.value) { setUni(''); setCourse(''); setIntake(''); }
+            }} />
+          ) : (
+            <Select value={country} onChange={(ev) => { setCountry(ev.target.value); if (catUni && ev.target.value && catUni.country !== ev.target.value) { setUni(''); setCourse(''); setIntake(''); } }}>
+              <option value="">All countries</option>
+              {countries.map((c) => <option key={c} value={c}>{c}</option>)}
+            </Select>
+          )}
+          <button type="button" className="mt-1.5 text-xs font-semibold text-rust hover:underline"
+            onClick={() => { setTypingCountry((t) => !t); setCountry(''); }}>{typingCountry ? 'Choose from the list' : '+ Add country'}</button>
         </Field>
         <Field label="University" required error={errors.uni}>
           <Select value={uni} invalid={!!errors.uni} onChange={(ev) => { setUni(ev.target.value); setCourse(ev.target.value === OTHER ? OTHER : ''); setIntake(''); }}>

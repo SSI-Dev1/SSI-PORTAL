@@ -8,6 +8,10 @@ import type { DocType, Student, StudyLevel } from '../../data/types';
 import { OptionalDocumentsPicker } from '../AppFilesUI';
 import type { PendingFile } from '../../lib/appFiles';
 import { cn, countryFlag } from '../../lib/utils';
+import { supabase } from '../../auth/auth';
+
+/** 0093: an Agency List agency for the Add Student form (onboarded or not). */
+interface AgencyOption { id: string; reference: string; name: string; stage: string; partner_id: string | null; onboarded: boolean }
 
 type Draft = Omit<Student, 'id' | 'createdAt'>;
 
@@ -43,6 +47,9 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [step, setStep] = useState(0);
   const [typingIntake, setTypingIntake] = useState(false);
+  // Agent: an onboarded agency (partner record) or any agency in the Agency List (0093).
+  const [agencyMode, setAgencyMode] = useState<'onboarded' | 'list'>('onboarded');
+  const [agencies, setAgencies] = useState<AgencyOption[] | null>(null);
   // Optional documents for a new student (saved in the student's Documents once the student exists).
   const [docs, setDocs] = useState<PendingFile[]>([]);
   const [saving, setSaving] = useState(false);
@@ -57,15 +64,32 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
     setErrors({});
     setStep(0);
     setTypingIntake(false);
+    setAgencyMode(student?.agencyId ? 'list' : 'onboarded');
     // Keyed on the record id, not the object: background re-syncs create new objects and
     // must not wipe what the user is typing.
   }, [open, student?.id, scoped.partnerId]);
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
 
+  useEffect(() => {
+    if (!open || agencyMode !== 'list' || agencies || !supabase || !scoped.isAdmin) return;
+    let alive = true;
+    void supabase.rpc('student_agency_options').then(({ data }) => { if (alive) setAgencies((data ?? []) as AgencyOption[]); });
+    return () => { alive = false; };
+  }, [open, agencyMode, agencies, scoped.isAdmin]);
+  const chooseMode = (m: 'onboarded' | 'list') => {
+    setAgencyMode(m);
+    setD((x) => ({ ...x, agencyId: null, partnerId: m === 'list' ? '' : x.agencyId ? '' : x.partnerId }));
+  };
+  const chooseAgency = (id: string) => {
+    const a = agencies?.find((x) => x.id === id);
+    // The server files the student under the agency's partner record, or under Direct until it is onboarded.
+    setD((x) => ({ ...x, agencyId: id || null, partnerId: a ? (a.onboarded && a.partner_id ? a.partner_id : 'direct') : '' }));
+  };
+
   const validate = () => {
     const e: Record<string, string> = {};
-    if (!d.partnerId) e.partnerId = 'Select a partner.';
+    if (agencyMode === 'list' && scoped.isAdmin ? !d.agencyId : !d.partnerId) e.partnerId = agencyMode === 'list' ? 'Select an agency.' : 'Select a partner.';
     if (!d.firstName.trim()) e.firstName = 'First name is required.';
     if (!d.lastName.trim()) e.lastName = 'Last name is required.';
     if (!/^\S+@\S+\.\S+$/.test(d.email)) e.email = 'Valid email required.';
@@ -144,15 +168,35 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
       {step === 0 && (
         <div className="grid gap-4 sm:grid-cols-2">
           {scoped.isAdmin && (
-            <Field label="Partner workspace" required error={errors.partnerId} className="sm:col-span-2">
-              <Select value={d.partnerId} onChange={(e) => set('partnerId', e.target.value)} invalid={!!errors.partnerId}>
-                <option value="">Select partner…</option>
-                {scoped.partners.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
+            <Field label="Partner workspace" required error={errors.partnerId} className="sm:col-span-2"
+              hint={agencyMode === 'list' ? 'Every agency in the Agency List. One not onboarded yet keeps the student under Direct and moves it to the agency when it is onboarded.' : undefined}>
+              <div className="mb-2 inline-flex rounded-xl border border-line bg-canvas p-0.5" role="group" aria-label="Agency list to choose from">
+                {([['onboarded', 'Onboarded agencies'], ['list', 'Agency List (all)']] as const).map(([m, label]) => (
+                  <button key={m} type="button" aria-pressed={agencyMode === m} onClick={() => chooseMode(m)}
+                    className={cn('rounded-lg px-3 py-1.5 text-xs font-semibold transition', agencyMode === m ? 'bg-rust text-white' : 'text-ink-soft hover:text-heading')}>
+                    {label}
+                  </button>
                 ))}
-              </Select>
+              </div>
+              {agencyMode === 'list' ? (
+                <Select value={d.agencyId ?? ''} onChange={(e) => chooseAgency(e.target.value)} invalid={!!errors.partnerId} searchable disabled={!agencies}>
+                  <option value="">{agencies ? 'Select agency…' : 'Loading the Agency List…'}</option>
+                  {(agencies ?? []).map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} · {a.reference}{a.onboarded ? '' : ' (not onboarded)'}
+                    </option>
+                  ))}
+                </Select>
+              ) : (
+                <Select value={d.partnerId} onChange={(e) => set('partnerId', e.target.value)} invalid={!!errors.partnerId}>
+                  <option value="">Select partner…</option>
+                  {scoped.partners.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
             </Field>
           )}
           <Field label="First name" required error={errors.firstName}>

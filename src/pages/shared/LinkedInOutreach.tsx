@@ -6,7 +6,7 @@
 // duplicating it, and keeps the LinkedIn history.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRightLeft, ExternalLink, Linkedin, ListChecks, MessageSquare, MoreHorizontal, Pencil, Plus, Send, StickyNote, Trash2, UserCheck, X } from 'lucide-react';
+import { ArrowRightLeft, ExternalLink, Linkedin, ListChecks, MessageSquare, MoreHorizontal, Pencil, PhoneCall, Plus, Send, StickyNote, Trash2, UserCheck, X } from 'lucide-react';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
 import { Alert, Badge, Button, Card, Checkbox, DatePicker, EmptyState, Field, FilterSelect, Input, Menu, Modal, PageHeader, Pagination, SearchInput, Segmented, Select, Table, Textarea, usePaged } from '../../components/ui';
 import { PermanentDeleteDialog, useCanPermanentlyDelete } from '../../components/PermanentDelete';
@@ -18,9 +18,10 @@ import { CONTACT, LI_ACTIVITY, LI_STAGE, agencyAccess, contactAllowed, fmtDate, 
 import { ContactCorrection } from '../../components/ContactCorrection';
 
 // LinkedIn log activity: exactly three actions (Abigail's Portal Development Specification).
-type Kind = 'follow_up' | 'note' | 'stage';
+type Kind = 'follow_up' | 'call_done' | 'note' | 'stage';
 const KIND: Record<Kind, { title: string; icon: typeof Send; report?: string }> = {
   follow_up: { title: 'Follow-up completed', icon: MessageSquare, report: 'Follow-up messages sent' },
+  call_done: { title: 'Call done', icon: PhoneCall, report: 'Follow-ups' },
   note: { title: 'Add note', icon: StickyNote },
   stage: { title: 'Change stage', icon: Pencil },
 };
@@ -246,7 +247,7 @@ function ProspectProfile({ p, staffName, onClose, onEdit, onLog, onConvert, onOp
           <div className="mb-2 flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-heading">Activity history</h3>
             <Menu width="w-56" trigger={() => <Button size="sm" variant="secondary" icon={MoreHorizontal}>Log activity</Button>} items={
-              (converted ? (['note'] as Kind[]) : (['follow_up', 'note', 'stage'] as Kind[])).map((k) => ({ label: KIND[k].title, icon: KIND[k].icon, onClick: () => onLog(k) }))} />
+              (converted ? (['note'] as Kind[]) : (['follow_up', 'call_done', 'note', 'stage'] as Kind[])).map((k) => ({ label: KIND[k].title, icon: KIND[k].icon, onClick: () => onLog(k) }))} />
           </div>
           {!rows ? <p className="text-sm text-ink-soft">Loading…</p> : rows.length === 0 ? <p className="text-sm text-ink-soft">No activity yet.</p> : (
             <ol className="max-h-[420px] overflow-y-auto pr-1">{rows.map((h) => (
@@ -317,9 +318,9 @@ function LogLinkedIn({ p, kind, onClose, onSaved }: { p: LinkedInProspect; kind:
   return (
     <Modal open onClose={onClose} title={KIND[kind].title} subtitle={p.name} footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button disabled={busy} onClick={() => void save()}>Save</Button></>}>
       <Field label="Note" required={kind === 'note'}><Textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} autoFocus /></Field>
-      {kind === 'follow_up' && <Field label="Next follow-up (optional)" className="mt-3"><DatePicker value={next} onChange={setNext} min={today()} /></Field>}
-      <p className="mt-3 text-xs text-ink-mute">{kind === 'follow_up'
-        ? `Counts once per prospect per day as a follow-up message sent${liStage(p) === 'pending' ? ', and moves the prospect from Pending to Not responded' : ''}. The contact status (${CONTACT[p.contact_status ?? 'unknown'].label}) stays as it is.`
+      {(kind === 'follow_up' || kind === 'call_done') && <Field label="Next follow-up (optional)" className="mt-3"><DatePicker value={next} onChange={setNext} min={today()} /></Field>}
+      <p className="mt-3 text-xs text-ink-mute">{kind === 'follow_up' || kind === 'call_done'
+        ? `Counts once per prospect per day as a follow-up${liStage(p) === 'pending' ? ', and moves the prospect from Pending to Not responded' : ''}. The contact status (${CONTACT[p.contact_status ?? 'unknown'].label}) stays as it is.`
         : 'Saved to the history. It does not change any report figure.'}</p>
     </Modal>
   );

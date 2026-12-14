@@ -368,7 +368,7 @@ export const LI_STATUS: Record<LinkedInStatus, { label: string; tone: Tone }> = 
   interested: { label: 'Positive response', tone: 'green' }, not_interested: { label: 'Closed', tone: 'red' }, converted: { label: 'Converted to agency', tone: 'navy' },
 };
 export const LI_ACTIVITY: Record<string, string> = {
-  created: 'Prospect added', edited: 'Details edited', contacted: 'Connection contacted', follow_up: 'Follow-up message sent', response: 'Response received',
+  created: 'Prospect added', edited: 'Details edited', contacted: 'Connection contacted', follow_up: 'Follow-up message sent', call_done: 'Call done', response: 'Response received',
   interested: 'Positive response', not_interested: 'Not interested', note: 'Note', follow_up_date: 'Follow-up scheduled', converted: 'Moved to the Agency List',
   contact_status: 'Contact status changed', contact_correction: 'Contact status corrected (Super Admin)', stage: 'Stage changed',
 };

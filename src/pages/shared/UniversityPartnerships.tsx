@@ -4,7 +4,7 @@
 // fixed, onboarded, closed and completed follow-ups count in the Daily Work Report once each.
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeftRight, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Trash2, GraduationCap, Landmark, ListChecks, MapPin, Pencil, Phone, PhoneCall, Plus, Presentation, RefreshCw, StickyNote, Users } from 'lucide-react';
+import { ArrowLeftRight, CalendarCheck, CalendarClock, CalendarPlus, CheckCircle2, Trash2, GraduationCap, Landmark, ListChecks, MapPin, Pencil, Phone, PhoneCall, Plus, Presentation, Footprints, RefreshCw, StickyNote, Users } from 'lucide-react';
 import { Alert, Badge, Button, Card, DatePicker, TimePicker, EmptyState, Field, FilterSelect, Input, Modal, PageHeader, Pagination, SearchInput, Select, Table, Textarea, usePaged } from '../../components/ui';
 import { useToast } from '../../components/feedback';
 import { useStore } from '../../store/store';
@@ -25,8 +25,11 @@ const STATUS: Record<UpStatus, { label: string; hint: string; tone: 'slate' | 'b
   onboarded: { label: 'University Onboarded', hint: 'Partner active', tone: 'green' },
   closed: { label: 'Closed', hint: 'Not proceeding', tone: 'red' },
 };
-type Connection = 'not_connected' | 'connected';
-const CONNECTION: Record<Connection, { label: string; tone: 'slate' | 'green' }> = { not_connected: { label: 'Not connected', tone: 'slate' }, connected: { label: 'Connected', tone: 'green' } };
+// 0092: Not recorded (new, not tried yet) → Not connected → Connected.
+type Connection = 'not_recorded' | 'not_connected' | 'connected';
+const CONNECTION: Record<Connection, { label: string; tone: 'slate' | 'green' }> = {
+  not_recorded: { label: 'Not recorded', tone: 'slate' }, not_connected: { label: 'Not connected', tone: 'slate' }, connected: { label: 'Connected', tone: 'green' },
+};
 const stageOf = (s: string) => STATUS[s as UpStatus] ?? { label: s, hint: '', tone: 'slate' as const };
 interface UniPartnership {
   id: string; reference: string; institution_name: string; university_id: string | null; country: string | null; city: string | null; contact_person: string | null;
@@ -41,14 +44,15 @@ interface UpNote {
   scheduled_at?: string | null; completed_at?: string | null;
 }
 // Log Activity of the process flow (0088): one button per action. Scheduled actions need a date and time.
-type Action = 'follow_up' | 'follow_up_done' | 'call_attempt' | 'call_done' | 'meeting' | 'visit' | 'training' | 'note' | 'stage' | 'officer';
+type Action = 'follow_up' | 'follow_up_done' | 'call_attempt' | 'call_done' | 'meeting' | 'visit' | 'visit_done' | 'training' | 'note' | 'stage' | 'officer';
 const ACTIONS: { id: Action; label: string; icon: typeof CalendarClock; schedule?: boolean; noteRequired?: boolean; done: string }[] = [
   { id: 'follow_up', label: 'Add Follow-up', icon: CalendarPlus, schedule: true, done: 'Follow-up added' },
   { id: 'follow_up_done', label: 'Follow-up Done', icon: CalendarCheck, done: 'Follow-up marked done' },
-  { id: 'call_attempt', label: 'Call Attempt', icon: Phone, done: 'Call attempt logged' },
+  { id: 'call_attempt', label: 'Call / Follow-up Attempt', icon: Phone, done: 'Attempt logged' },
   { id: 'call_done', label: 'Call Done', icon: PhoneCall, done: 'Call logged — marked Connected' },
-  { id: 'meeting', label: 'Schedule Work Meeting', icon: Users, schedule: true, done: 'Work meeting scheduled' },
+  { id: 'meeting', label: 'Schedule Meeting (Direct / Online)', icon: Users, schedule: true, done: 'Meeting scheduled' },
   { id: 'visit', label: 'Schedule Visit', icon: MapPin, schedule: true, done: 'Visit scheduled' },
+  { id: 'visit_done', label: 'Visit Done', icon: Footprints, done: 'Visit done logged' },
   { id: 'training', label: 'Schedule Training', icon: Presentation, schedule: true, done: 'Training scheduled' },
   { id: 'note', label: 'Add General Note', icon: StickyNote, noteRequired: true, done: 'Note added' },
   { id: 'stage', label: 'Change Stage', icon: RefreshCw, done: 'Stage changed' },
@@ -168,7 +172,7 @@ function PartnershipForm({ p, onClose, onSaved }: { p?: UniPartnership; onClose:
   const { db } = useStore();
   const [f, setF] = useState({
     institution_name: p?.institution_name ?? '', university_id: p?.university_id ?? '', country: p?.country ?? '', city: p?.city ?? '', contact_person: p?.contact_person ?? '',
-    designation: p?.designation ?? '', email: p?.email ?? '', phone: p?.phone ?? '', website: p?.website ?? '', status: (p?.status ?? 'prospective') as UpStatus, connection_status: (p?.connection_status ?? 'not_connected') as Connection,
+    designation: p?.designation ?? '', email: p?.email ?? '', phone: p?.phone ?? '', website: p?.website ?? '', status: (p?.status ?? 'prospective') as UpStatus, connection_status: (p?.connection_status ?? (p ? 'not_connected' : 'not_recorded')) as Connection,
     follow_up_date: p?.follow_up_date ?? '', notes: p?.notes ?? '',
   });
   const [extra, setExtra] = useState({ address: p?.address ?? '', partnership_details: p?.partnership_details ?? '' });
@@ -273,12 +277,13 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
   const scheduled = date ? new Date(`${date}T${time || '10:00'}:00+05:30`).toISOString() : null;
   const openAction = (id: Action) => { setAction(id); setNote(''); setDate(''); setTime(''); setValue(''); setReq(crypto.randomUUID()); };
   const valid = !!a && (!a.schedule || !!date) && (!a.noteRequired || !!note.trim())
+    && (a.id !== 'meeting' || value === 'direct' || value === 'online')
     && (a.id !== 'stage' || (!!value && value !== p.status && (value !== 'closed' || !!note.trim()))) && (a.id !== 'officer' || (!!value && value !== p.assigned_officer));
   const add = async () => {
     if (busy || !a || !valid) return;
     setBusy(true);
     const r = await rpc('university_partnership_action', { p_id: p.id, p_action: a.id, p_note: note.trim() || null, p_scheduled: a.schedule ? scheduled : null,
-      p_value: a.id === 'stage' || a.id === 'officer' ? value : null, p_request: req });
+      p_value: a.id === 'stage' || a.id === 'officer' || a.id === 'meeting' ? value : null, p_request: req });
     setBusy(false);
     if (!r.ok) return toast.error('Not saved', r.error);
     toast.success(a.done);
@@ -295,13 +300,14 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
   const KIND: Record<string, string> = {
     created: 'Added', status: 'Stage changed', edited: 'Details updated', note: 'General note', follow_up_done: 'Follow-up done', provider_linked: 'Education Provider',
     follow_up: 'Follow-up', meeting: 'Work meeting', visit: 'Visit', training: 'Training', call: 'Call', email: 'Email', other: 'Other activity',
-    call_attempt: 'Call attempt', call_done: 'Call done', officer: 'Assigned officer changed', connection: 'Connection status',
+    call_attempt: 'Call / follow-up attempt', call_done: 'Call done', visit_done: 'Visit done', officer: 'Assigned officer changed', connection: 'Connection status',
   };
   const detailText = (n: UpNote) => {
     const d = n.detail ?? {};
     if (n.kind === 'status' && typeof d.to === 'string') return `${typeof d.from === 'string' ? `${stageOf(d.from).label} → ` : ''}${stageOf(d.to).label}`;
     if (n.kind === 'officer') return `${typeof d.from === 'string' ? staffName(d.from) : '—'} → ${typeof d.to === 'string' ? staffName(d.to) : '—'}`;
     if (n.kind === 'connection' && typeof d.to === 'string') return CONNECTION[d.to as Connection]?.label ?? d.to;
+    if (n.kind === 'meeting' && (d.mode === 'direct' || d.mode === 'online')) return d.mode === 'direct' ? 'Direct' : 'Online';
     return '';
   };
   const upcoming = (notes ?? []).filter((n) => n.scheduled_at && !n.completed_at).sort((x, y) => x.scheduled_at!.localeCompare(y.scheduled_at!));
@@ -406,6 +412,12 @@ function PartnershipProfile({ p, staffName, onClose, onEdit }: { p: UniPartnersh
             )}
             {a.id === 'follow_up_done' && <p className="text-sm text-ink-soft">{upcoming.some((n) => n.kind === 'follow_up') ? 'Closes the earliest open follow-up.' : 'No follow-up is open — this is logged as a completed follow-up.'}</p>}
             {a.id === 'call_done' && p.connection_status !== 'connected' && <p className="text-sm text-ink-soft">The university is marked Connected.</p>}
+            {a.id === 'meeting' && (
+              <Field label="Meeting type" required>
+                <Select value={value} onChange={(e) => setValue(e.target.value)}><option value="">Choose</option>
+                  <option value="direct">Direct</option><option value="online">Online</option></Select>
+              </Field>
+            )}
             {a.id === 'stage' && (
               <Field label="New stage" required>
                 <Select value={value} onChange={(e) => setValue(e.target.value)}><option value="">Choose</option>

@@ -103,7 +103,7 @@ select pg_temp.check(not public.can_escalate_to(:ps2), 'a PSO cannot escalate si
 \echo '== D. University Partnerships process flow'
 select pg_temp.act_as(:super);
 select (public.save_university_partnership(null, '{"institution_name": "Flow University", "country": "UK"}'::jsonb, 'aaaaaaaa-0000-4000-8000-000000000f11') ->> 'id') as up \gset
-select pg_temp.check((select status = 'prospective' and connection_status = 'not_connected' from public.university_partnerships where id = :'up'), 'new: Prospective, Not connected');
+select pg_temp.check((select status = 'prospective' and connection_status = 'not_recorded' from public.university_partnerships where id = :'up'), 'new: Prospective, Not recorded (0092)');
 select pg_temp.denied(format($q$select public.university_partnership_action(%L, 'follow_up', 'x')$q$, :'up'), 'follow-up needs a date', '%date%');
 select public.university_partnership_action(:'up', 'follow_up', 'Call back', now() + interval '1 day');
 select pg_temp.check((select follow_up_date is not null from public.university_partnerships where id = :'up'), 'follow-up sets the follow-up date');

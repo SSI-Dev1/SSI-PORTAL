@@ -111,7 +111,7 @@ select pg_temp.act_as(:po);
 select public.set_linkedin_contact_status(:'dan', 'connected', 'replied on LinkedIn', gen_random_uuid());
 select pg_temp.denied(format($$select public.set_linkedin_contact_status(%L, 'not_connected', null, gen_random_uuid())$$, :'dan'), 'Connected cannot be changed back by an officer (0048)', '%Super Admin%');
 select public.set_linkedin_contact_status(:'dan', 'connected', null, gen_random_uuid());
-select pg_temp.check(pg_temp.d('li_new_connections') = 1 and pg_temp.d('li_not_responded') = 2, 'Connected counted once; the pipeline stage is separate (Dan stays Not responded)');
+select pg_temp.check(pg_temp.d('li_new_connections') = 1 and pg_temp.d('li_not_responded') = 1, 'Connected counted once; a Connected contact is no longer Not responded on the Partnership Officer report (0092)');
 select pg_temp.check((select count(*) from public.linkedin_activities where prospect_id = :'dan' and kind = 'follow_up') = 4, 'follow-up history kept');
 
 \echo '== TEST 7: back to Not recorded'

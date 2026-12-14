@@ -305,8 +305,21 @@ select pg_temp.check((select available = 10 and pending = 2 and used = 0 from pu
   'pending leave reserved, not deducted');
 select pg_temp.check((select count(*) from public.leave_ledger where entry_type = 'debit') = 0, 'no ledger deduction while pending');
 select pg_temp.denied(format($$select public.apply_leave('sick', %L, %L, 'Overlap')$$, :'mon1', :'mon1'), 'overlapping leave rejected', '%LEAVE_OVERLAP%');
--- Rest of the same month (stays inside one leave year; always more than 12 working days).
-select pg_temp.denied(format($$select public.apply_leave('paid', %L, %L, 'Too long')$$, (:'mon1'::date + 2), (date_trunc('month', :'m1'::date) + interval '1 month - 1 day')::date), 'leave above the balance rejected', '%LEAVE_BALANCE%');
+-- Rest of the same month (stays inside one leave year). In the last weeks of a leave year (December) that can be fewer
+-- working days than the balance, so the balance is first lowered below the request (removed again right after).
+select (:'mon1'::date + 2) as tl_from, (date_trunc('month', :'m1'::date) + interval '1 month - 1 day')::date as tl_to \gset
+select public.count_leave_days('00000000-0000-0000-0000-0000000000f3', :'tl_from', :'tl_to') as tl_days,
+       (select available from public.leave_balances('00000000-0000-0000-0000-0000000000f3') where leave_type = 'paid') as tl_avail \gset
+select pg_temp.trusted();
+insert into public.leave_ledger (employee_id, leave_type, leave_year, entry_type, days, note)
+select '00000000-0000-0000-0000-0000000000f3', 'paid', public.leave_year_of(:'tl_from'::date), 'adjustment', -(:'tl_avail'::numeric - :'tl_days'::numeric + 1), 'test: balance below the request'
+where :'tl_days'::numeric <= :'tl_avail'::numeric;
+select pg_temp.act_as(:po);
+select pg_temp.check(:'tl_days'::numeric > 0, 'the test leave range has working days');
+select pg_temp.denied(format($$select public.apply_leave('paid', %L, %L, 'Too long')$$, :'tl_from', :'tl_to'), 'leave above the balance rejected', '%LEAVE_BALANCE%');
+select pg_temp.trusted();
+delete from public.leave_ledger where note = 'test: balance below the request';
+select pg_temp.act_as(:po);
 select pg_temp.denied($$select public.decide_leave((select id from public.leave_requests), true)$$, 'employees cannot approve their own leave');
 commit;
 

@@ -83,8 +83,8 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
   };
   const chooseAgency = (id: string) => {
     const a = agencies?.find((x) => x.id === id);
-    // The server files the student under the agency's partner record, or under Direct until it is onboarded.
-    setD((x) => ({ ...x, agencyId: id || null, partnerId: a ? (a.onboarded && a.partner_id ? a.partner_id : 'direct') : '' }));
+    // The server files the student under the agency's partner record, or under the internal Agency List record until it is onboarded.
+    setD((x) => ({ ...x, agencyId: id || null, partnerId: a ? (a.onboarded && a.partner_id ? a.partner_id : 'agency-list') : '' }));
   };
 
   const validate = () => {
@@ -169,7 +169,7 @@ export function StudentForm({ open, onClose, student, onSaved }: { open: boolean
         <div className="grid gap-4 sm:grid-cols-2">
           {scoped.isAdmin && (
             <Field label="Partner workspace" required error={errors.partnerId} className="sm:col-span-2"
-              hint={agencyMode === 'list' ? 'Every agency in the Agency List. One not onboarded yet keeps the student under Direct and moves it to the agency when it is onboarded.' : undefined}>
+              hint={agencyMode === 'list' ? 'Every agency in the Agency List. One not onboarded yet keeps the student on hold and moves it to the agency when it is onboarded.' : undefined}>
               <div className="mb-2 inline-flex rounded-xl border border-line bg-canvas p-0.5" role="group" aria-label="Agency list to choose from">
                 {([['onboarded', 'Onboarded agencies'], ['list', 'Agency List (all)']] as const).map(([m, label]) => (
                   <button key={m} type="button" aria-pressed={agencyMode === m} onClick={() => chooseMode(m)}

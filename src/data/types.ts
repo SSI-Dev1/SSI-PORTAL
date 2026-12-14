@@ -66,7 +66,7 @@ export interface Student {
   priorityIntake?: string | null;
   priorityIntakeMonth?: string | null;
   agentNameSource?: string | null;
-  /** 0093: the Agency List agency the student came through (held under "Direct" until that agency is onboarded). */
+  /** 0093: the Agency List agency the student came through (held under the internal "Agency List" record until that agency is onboarded). */
   agencyId?: string | null;
   priorityConflict?: boolean;
   importKey?: string | null;

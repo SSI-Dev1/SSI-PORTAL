@@ -1,13 +1,18 @@
 -- 0093: Add Student — choose the agent from the onboarded agencies or from the whole Agency List.
 --
 -- * students.agency_id: the Agency List agency the student came through. A student must belong to a partner record,
---   so a student of an agency that is not onboarded yet is kept under the internal "Direct" record (0056: no portal,
---   no logins, never a client) with this link. Onboarded agencies file the student under their partner record.
+--   so a student of an agency that is not onboarded yet is kept under an internal holding record, "Agency List (not
+--   onboarded)" (internal like 0056's: no portal, no logins, no commission, never listed as a client or partner), with
+--   this link. Onboarded agencies file the student under their partner record.
 -- * When the agency is onboarded later (its partner record is linked), its students move to that partner automatically.
 -- * student_agency_options(): the Agency List names for the Add Student form — staff with Students (or agency access)
 --   may read them even without access to the Agency List itself. Name, reference, stage and partner only.
 -- * Students list shows the agency name for these students (student_dashboard).
 -- Partner logins cannot set the link. Safe to run more than once.
+
+insert into public.partners (id, name, code, contact_name, email, status, portal_enabled, commission_visible, internal)
+values ('agency-list', 'Agency List (not onboarded)', 'AGENCYLIST', 'SSI GLOBAL', 'agency-list@ssiglobal.invalid', 'Onboarding', false, false, true)
+on conflict (id) do update set internal = true, portal_enabled = false, commission_visible = false;
 
 alter table public.students add column if not exists agency_id uuid references public.agency_prospects (id) on delete set null;
 create index if not exists students_agency_idx on public.students (agency_id) where agency_id is not null;
@@ -27,7 +32,7 @@ begin
   if pid is not null and exists (select 1 from public.partners o where o.id = pid and o.archived_at is null) then
     new.partner_id := pid;
   else
-    new.partner_id := 'direct';
+    new.partner_id := 'agency-list';
   end if;
   return new;
 end $$;
@@ -35,13 +40,13 @@ drop trigger if exists students_agency_link on public.students;
 create trigger students_agency_link before insert or update of agency_id on public.students
   for each row execute function public.student_agency_link();
 
--- The agency is onboarded (partner record linked): its students held under Direct move to it.
+-- The agency is onboarded (partner record linked): its students held under Agency List move to it.
 create or replace function public.agency_students_follow_partner()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
   if new.partner_id is not null and old.partner_id is distinct from new.partner_id then
     update public.students set partner_id = new.partner_id, updated_at = now()
-    where agency_id = new.id and partner_id = 'direct';
+    where agency_id = new.id and partner_id = 'agency-list';
   end if;
   return new;
 end $$;
@@ -63,7 +68,7 @@ $$;
 revoke all on function public.student_agency_options() from public, anon;
 grant execute on function public.student_agency_options() to authenticated;
 
--- Students list: the Agency List name instead of "Direct" for these students (staff only; the list itself runs as the user,
+-- Students list: the agency's name for these students (staff only; the list itself runs as the user,
 -- who may not have Agency List access).
 create or replace function public.student_agency_name(p_agency uuid)
 returns text language sql stable security definer set search_path = '' as $$

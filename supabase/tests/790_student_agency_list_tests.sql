@@ -1,4 +1,4 @@
--- 0093: Add Student from the whole Agency List (held under Direct until the agency is onboarded).
+-- 0093: Add Student from the whole Agency List (held under an internal record until the agency is onboarded).
 \set ON_ERROR_STOP on
 \set QUIET on
 \pset tuples_only on
@@ -66,13 +66,13 @@ select pg_temp.check(public.student_agency_name('f0000000-0000-4000-8000-0000000
 \echo '== B. adding the student'
 select pg_temp.act_as(:app);
 insert into public.students (id, partner_id, first_name, last_name, email, agency_id) values
-  ('sa-s1', 'direct', 'Lia', 'Listed', 'lia@sa.test', 'f0000000-0000-4000-8000-0000000000a1'),
-  ('sa-s2', 'direct', 'Oto', 'Onboard', 'oto@sa.test', 'f0000000-0000-4000-8000-0000000000a2');
-select pg_temp.check((select partner_id = 'direct' from public.students where id = 'sa-s1'), 'agency not onboarded: kept under Direct with the link');
+  ('sa-s1', 'agency-list', 'Lia', 'Listed', 'lia@sa.test', 'f0000000-0000-4000-8000-0000000000a1'),
+  ('sa-s2', 'agency-list', 'Oto', 'Onboard', 'oto@sa.test', 'f0000000-0000-4000-8000-0000000000a2');
+select pg_temp.check((select partner_id = 'agency-list' from public.students where id = 'sa-s1') and (select internal and not portal_enabled from public.partners where id = 'agency-list'), 'agency not onboarded: kept under the internal Agency List record with the link');
 select pg_temp.check((select partner_id = 'sa-on' from public.students where id = 'sa-s2'), 'onboarded agency: filed under its partner record');
 select pg_temp.check((select (x ->> 'partner_name') = 'Listed Agency' and not (x ->> 'partner_internal')::boolean
   from jsonb_array_elements(public.student_dashboard('{"search": "Lia Listed"}'::jsonb, 0, 50) -> 'rows') x where x ->> 'id' = 'sa-s1'), 'Students list shows the agency name');
-select pg_temp.denied($q$insert into public.students (id, partner_id, first_name, last_name, email, agency_id) values ('sa-bad', 'direct', 'X', 'Y', 'x@sa.test', gen_random_uuid())$q$,
+select pg_temp.denied($q$insert into public.students (id, partner_id, first_name, last_name, email, agency_id) values ('sa-bad', 'agency-list', 'X', 'Y', 'x@sa.test', gen_random_uuid())$q$,
   'an unknown agency is refused', '%Agency List%');
 
 select pg_temp.check((public.student_officers('sa-s1') ->> 'partner') = 'Listed Agency' and (public.student_officers('sa-s1') ->> 'agency_reference') = 'AG-SA1', 'profile shows the Agency List agency');

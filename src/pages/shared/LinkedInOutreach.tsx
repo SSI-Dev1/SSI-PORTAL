@@ -46,6 +46,8 @@ export default function LinkedInOutreach() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [contact, setContact] = useState('');
+  /** Employee filter: the assigned officer ('none' = not assigned). The figure cards follow it too. */
+  const [emp, setEmp] = useState('');
   const [modal, setModal] = useState<null | { kind: 'add' } | { kind: 'edit'; p: LinkedInProspect } | { kind: 'log'; p: LinkedInProspect; log: Kind } | { kind: 'convert'; p: LinkedInProspect }>(null);
   // The open profile is kept by id so it always shows the live row (realtime updates).
   const [profileId, setProfileId] = useState<string | null>(params.get('p'));
@@ -56,15 +58,20 @@ export default function LinkedInOutreach() {
   const staffName = (id: string | null | undefined) => (id ? db.staff.find((s) => s.id === id)?.fullName ?? (id === session?.userId ? session?.name : 'Employee') : '—');
   // Pending = Not recorded or Not connected and still open — the same rule as the Daily Work Report.
   // Current stage counts: each prospect is in exactly one stage.
+  const mine = useMemo(() => (rows ?? []).filter((p) => !emp || (emp === 'none' ? !p.assigned_to : p.assigned_to === emp)), [rows, emp]);
+  const employees = useMemo(() => [...new Set((rows ?? []).map((p) => p.assigned_to).filter((x): x is string => !!x))]
+    .map((id) => ({ value: id, label: staffName(id) })).sort((a, b) => a.label.localeCompare(b.label)),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [rows, db.staff]);
   const counts = useMemo(() => {
-    const r = rows ?? [];
+    const r = mine;
     return { pending: r.filter(liPendingContact).length, not_responded: r.filter(liNotResponded).length, positive: r.filter((p) => liStage(p) === 'positive').length,
       closed: r.filter((p) => liStage(p) === 'closed').length, connected: r.filter((p) => p.contact_status === 'connected').length, due: r.filter(liFollowUpDue).length };
-  }, [rows]);
-  const shown = useMemo(() => (rows ?? []).filter((p) => (!status || liStage(p) === status)
+  }, [mine]);
+  const shown = useMemo(() => mine.filter((p) => (!status || liStage(p) === status)
     && (!contact || (contact === 'due' ? liFollowUpDue(p) : (p.contact_status ?? 'unknown') === contact))
-    && matches(q, p.name, p.company_name ?? '', p.phone ?? '', p.email ?? '', p.reference)), [rows, q, status, contact]);
-  const paged = usePaged(shown, 20, `${q}|${status}|${contact}`);
+    && matches(q, p.name, p.company_name ?? '', p.phone ?? '', p.email ?? '', p.reference)), [mine, q, status, contact]);
+  const paged = usePaged(shown, 20, `${q}|${status}|${contact}|${emp}`);
   const profile = profileId ? rows?.find((r) => r.id === profileId) ?? null : null;
   if (!allowed) return <Card><EmptyState icon={Linkedin} title="LinkedIn Outreach is not available" description="Ask an administrator for the Agencies & proposals permission." /></Card>;
 
@@ -92,6 +99,7 @@ export default function LinkedInOutreach() {
           <FilterSelect label="Contact" value={contact} onChange={setContact} options={[{ value: '', label: 'Any contact status' }, { value: 'due', label: 'Follow-up due' },
             ...(Object.keys(CONTACT) as ContactStatus[]).map((k) => ({ value: k, label: CONTACT[k].label }))]} />
           <FilterSelect label="Stage" value={status} onChange={setStatus} options={[{ value: '', label: 'All stages' }, ...(Object.keys(LI_STAGE) as LinkedInStage[]).map((k) => ({ value: k, label: LI_STAGE[k].label }))]} />
+          <FilterSelect label="Employee" value={emp} onChange={setEmp} options={[{ value: '', label: 'All employees' }, ...employees, { value: 'none', label: 'Not assigned' }]} />
           <span className="ml-auto text-xs text-ink-mute">{rows ? `${shown.length} of ${rows.length}` : ''}</span>
         </div>
         {canDelete && selected.size > 0 && (

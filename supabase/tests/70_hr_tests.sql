@@ -279,15 +279,19 @@ rollback;
 \echo '== Saturday off, holidays and leave'
 -- Next month: first Saturday off, a holiday on the first Monday.
 -- (In the last month of a leave year, next month is another leave year: stay in this one so the balances below apply.)
+-- Two days ahead, so the leave below (from the day before the Saturday) never starts today and stays cancellable.
 select case when public.leave_year_of((date_trunc('month', public.company_today()) + interval '1 month')::date) = public.leave_year_of(public.company_today())
-            then (date_trunc('month', public.company_today()) + interval '1 month')::date else public.company_today() + 1 end as m1 \gset
+            then (date_trunc('month', public.company_today()) + interval '1 month')::date else public.company_today() + 2 end as m1 \gset
 select (:'m1'::date + ((6 - extract(isodow from :'m1'::date)::int + 7) % 7))::date as sat1 \gset
 select (:'sat1'::date + 2)::date as mon1 \gset
 begin; select pg_temp.act_as(:hr);
 select pg_temp.check(public.is_working_day('00000000-0000-0000-0000-0000000000f3', :'sat1'), 'Saturday is a working day by default');
 insert into public.work_calendar (work_date, kind) values (:'sat1', 'saturday_off');
 select pg_temp.check(not public.is_working_day('00000000-0000-0000-0000-0000000000f3', :'sat1'), 'HR-chosen Saturday off is not a working day');
-select pg_temp.denied(format($$insert into public.work_calendar (work_date, kind) values (%L, 'saturday_off')$$, (:'sat1'::date + 7)), 'only one Saturday off per month', '%Saturday off per month%');
+-- Another Saturday of the same month (the next one, or the one before when the next is already in the next month).
+select pg_temp.denied(format($$insert into public.work_calendar (work_date, kind) values (%L, 'saturday_off')$$,
+  case when date_trunc('month', :'sat1'::date + 7) = date_trunc('month', :'sat1'::date) then :'sat1'::date + 7 else :'sat1'::date - 7 end),
+  'only one Saturday off per month', '%Saturday off per month%');
 select pg_temp.denied(format($$insert into public.work_calendar (work_date, kind) values (%L, 'saturday_off')$$, (:'sat1'::date + 1)), 'Saturday off must be a Saturday');
 insert into public.holidays (holiday_date, name, kind) values (:'mon1', 'Test Holiday', 'Public');
 select pg_temp.check(not public.is_working_day('00000000-0000-0000-0000-0000000000f3', :'mon1'), 'holiday is not a working day');

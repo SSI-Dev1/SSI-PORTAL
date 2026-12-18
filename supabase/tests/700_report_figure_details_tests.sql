@@ -64,7 +64,11 @@ select pg_temp.check((select count(*) from public.report_queue_details('applicat
 select pg_temp.check((select count(*) from public.report_queue_details('application_team', public.company_today(), 'of_followups')) = 0, 'activity figures are not queues');
 
 select pg_temp.act_as(:other);
-select pg_temp.check((select count(*) from public.report_activity_details(array(select jsonb_array_elements_text(:'ids'::jsonb)::bigint))) = 0,
-  'another employee (not a manager) cannot read someone else''s activities');
+select pg_temp.check((select count(*) from public.report_activity_details(array(select jsonb_array_elements_text(:'ids'::jsonb)::bigint)) where done_by = 'Rita Report') = 1
+  and (public.report_metrics('application_team', public.company_today()) -> 'of_new_offers' ->> 'value')::int >= 1,
+  'New Offers Received is a team figure (0096): another team member sees it on their report, with who recorded it');
+select pg_temp.check((select count(*) from public.report_activity_details(array(select id from public.work_activities where employee_id = :at and activity_type not in
+  (select unnest(activity_types) from public.report_metric_sources where pending = 'team_activity')))) = 0,
+  'another employee (not a manager) still cannot read someone else''s own activities');
 rollback;
 \echo '700 OK'

@@ -281,7 +281,7 @@ export interface WorkActivity {
 }
 export interface MetricSource { templateId: string; fieldKey: string; kind: 'activity' | 'workload' | 'pending'; activityTypes: string[]; workload: string | null; pending?: string | null }
 /** Server-computed figure of a report field. */
-export interface MetricValue { value: number; kind: 'activity' | 'workload' | 'pending'; activity_ids?: number[]; application_ids?: string[]; pending?: string; ids?: string[] }
+export interface MetricValue { value: number; kind: 'activity' | 'workload' | 'pending'; activity_ids?: number[]; application_ids?: string[]; pending?: string; ids?: string[]; team?: boolean }
 export const WORKLOAD_LABEL: Record<string, string> = {
   apps_new: 'Applications assigned to you in Draft or Pending Assessment',
   apps_awaiting: 'Applications assigned to you awaiting a university decision (Submitted, Offer Pending)',

@@ -48,6 +48,12 @@ create or replace function pg_temp.m(k text) returns int language sql as $$
 
 begin;
 select pg_temp.trusted();
+-- Team figures (0096) count the whole team's work of the day: measure from what is already there.
+create temp table b630 as select k, coalesce((public.compute_report_metrics(:at, 'application_team', public.company_today()) -> k ->> 'value')::int, 0) v
+  from unnest(array['of_new_offers', 'of_alt_offers', 'vs_deposits_confirmed', 'vs_cas_received', 'vs_visa_approvals', 'vs_visa_rejections', 'vs_visa_resubmissions']) k;
+grant select on b630 to authenticated;
+create or replace function pg_temp.m(k text) returns int language sql as $$
+  select (public.report_metrics('application_team', public.company_today()) -> k ->> 'value')::int - coalesce((select v from b630 where b630.k = m.k), 0) $$;
 insert into auth.users (id, email) values (:at, 'at@rf.test'), (:sirm, 'sirm@rf.test');
 insert into public.profiles (id, role, full_name, status, permissions) values
   (:at, 'application_manager', 'Asha Apps', 'active', '{students,applications,documents,catalogue,tasks}'),
@@ -151,8 +157,8 @@ select public.set_application_tracking('p:' || :ph, 'stage', 'dropped', 'Student
 select pg_temp.check(pg_temp.m('ap_new_on_hold') = :hp0, 'dropped application leaves the on-hold queue');
 
 \echo '== report v2 is the Application Team template; earlier versions kept'
-select pg_temp.check((select max(version) from public.report_templates where id = 'application_team') = 2 and exists (select 1 from public.report_templates where id = 'application_team' and version = 1),
-  'v2 current, v1 kept for submitted reports');
+select pg_temp.check((select max(version) from public.report_templates where id = 'application_team') >= 2 and exists (select 1 from public.report_templates where id = 'application_team' and version = 1),
+  'v2 or later current (0096: v3 labels the team heads), v1 kept for submitted reports');
 select pg_temp.check((public.application_dashboard('{}'::jsonb, 0, 1) -> 'visa') ? 'cas_received', 'dashboard visa counts include the CAS stages');
 rollback;
 \echo '630 OK'

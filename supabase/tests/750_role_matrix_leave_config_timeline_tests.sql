@@ -132,7 +132,9 @@ select pg_temp.act_as(:ae1);
 select pg_temp.check((select count(*) from public.tasks where id in (:'t1', :'t2')) = 0, 'an AE does not see other people''s work');
 
 \echo '== B. weekly off: Admin only, effective dates keep history, most specific rule wins'
-select public.company_today() as today, public.company_today() + ((6 - extract(isodow from public.company_today())::int + 7) % 7) + 7 as sat \gset
+-- A Saturday at least a week ahead that no earlier test made a Saturday off (70_hr_tests keeps one).
+select public.company_today() as today, (select min(d)::date from generate_series(public.company_today() + 7, public.company_today() + 70, interval '1 day') d
+  where extract(isodow from d) = 6 and not exists (select 1 from public.work_calendar w where w.work_date = d::date)) as sat \gset
 select (:'sat'::date - 28) as past_sat, (:'sat'::date + 1) as sun \gset
 select pg_temp.check(public.is_working_day(:ae1, :'sat') and public.is_working_day(:ae1, :'past_sat') and not public.is_working_day(:ae1, :'sun'), 'before: Standard shift works Saturdays, Sunday off');
 select pg_temp.act_as(:hr);

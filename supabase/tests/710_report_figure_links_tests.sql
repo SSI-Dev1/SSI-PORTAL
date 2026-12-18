@@ -63,7 +63,8 @@ select pg_temp.check((select count(*) from public.report_activity_details(array(
 
 select pg_temp.trusted();
 insert into public.work_activities (employee_id, activity_type, source, entity_type, entity_id, partner_id, report_date, dedupe_key, occurred_at)
-select :at, (select activity_type from public.work_activities where employee_id = :at limit 1), 'crm', x.et, x.eid, x.pid, public.company_today(), 'rl-' || x.et || '-' || x.eid, now()
+select :at, 'offer_followup', 'crm',   -- an own (not team, 0096) activity type
+  x.et, x.eid, x.pid, public.company_today(), 'rl-' || x.et || '-' || x.eid, now()
 from (values ('agency', :ag::text, null), ('partner', 'rl-a', 'rl-a'), ('client', 'p:rl-a', 'rl-a'), ('agency', 'gone', null)) x(et, eid, pid);
 select array_agg(id order by id)::text as ids2 from public.work_activities where dedupe_key like 'rl-%' \gset
 select pg_temp.act_as(:at);

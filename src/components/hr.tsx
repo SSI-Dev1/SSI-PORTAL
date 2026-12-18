@@ -197,6 +197,7 @@ const PENDING_HELP: Record<string, string> = {
   uni_not_recorded: 'Your university partnerships whose status is still Not recorded (onboarded and closed ones excluded).',
   uni_followups: 'Your university follow-ups due on or before this day and not done yet, plus call attempts from earlier days not resolved yet.',
   linkedin_not_connected: 'Your LinkedIn prospects that were attempted and are not Connected yet.',
+  linkedin_not_responded: 'Your LinkedIn prospects that were followed up and have not responded yet.',
   linkedin_pending: 'Your LinkedIn prospects still Not recorded or Not connected (closed and converted ones excluded). A name-only prospect counts straight away.',
   linkedin_followups: 'Your LinkedIn prospects with a follow-up due on or before this day.',
 };
@@ -204,7 +205,7 @@ const PENDING_HELP: Record<string, string> = {
 interface FigureRow {
   activity_id?: number; occurred_at?: string; what?: string; why?: string | null; source?: string; student_id: string | null; student: string | null; student_no: number | null;
   application: string | null; from_value?: string | null; to_value?: string | null; note?: string | null; quantity?: number; voided?: boolean; state?: string; why_q?: string;
-  record_id?: string; record_kind?: string | null; record_name?: string | null; link?: string | null;
+  record_id?: string; record_kind?: string | null; record_name?: string | null; link?: string | null; done_by?: string | null;
 }
 
 /** The work behind one report figure (0084): when, what, why it counts, which student and application, before → after,
@@ -222,14 +223,14 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
   const [rev, setRev] = useState(0);
   const ids = (metric?.activity_ids ?? []).map(Number);
   const idKey = ids.join(',');
-  // Team queues (Application Team) list their applications; personal pending counters (they carry `pending`) explain themselves.
-  const queue = metric?.kind === 'pending' && !metric.pending && !!template && !!date && !!fieldKey;
+  // Open figures (team queues and personal counters) list the records behind them (0096).
+  const queue = metric?.kind === 'pending' && !!template && !!date && !!fieldKey;
   useEffect(() => {
     if (!open || !supabase) { setRows(null); return; }
     let alive = true;
     setRows(null);
     const req = queue
-      ? supabase.rpc('report_queue_details', { p_template: template, p_date: date, p_field: fieldKey })
+      ? supabase.rpc('report_queue_details', { p_template: template, p_date: date, p_field: fieldKey, ...(employeeId ? { p_emp: employeeId } : {}) })
       : metric?.kind === 'workload' ? null : supabase.rpc('report_activity_details', { p_ids: idKey ? idKey.split(',').map(Number) : [] });
     if (!req) { setRows([]); return; }
     void req.then(({ data }) => {
@@ -237,7 +238,7 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
       setRows(((data ?? []) as (FigureRow & { why: string | null })[]).map((r) => (queue ? { ...r, why_q: r.why ?? undefined, why: null } : r)));
     });
     return () => { alive = false; };
-  }, [open, queue, template, date, fieldKey, idKey, metric?.kind, rev]);
+  }, [open, queue, template, date, fieldKey, idKey, metric?.kind, rev, employeeId]);
   const apps = (metric?.application_ids ?? []).map((id) => db.applications.find((a) => a.id === id)).filter(Boolean);
   const student = (id: string | null) => {
     const st = db.students.find((x) => x.id === id);
@@ -251,8 +252,10 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
   return (
     <Modal open={open} onClose={onClose} size="lg" title={label}
       subtitle={metric?.kind === 'workload' ? 'Current workload — applications assigned to you right now'
-        : metric?.kind === 'pending' ? (queue ? 'Open right now — the applications behind this figure' : 'Open right now — this figure goes down as items are resolved')
+        : metric?.kind === 'pending' ? 'Open right now — the records behind this figure and why each counts'
+        : metric?.team ? `${metric?.value ?? 0} recorded by the team this day — each line shows the record, the change and who recorded it`
         : `${metric?.value ?? 0} from the work recorded for this day — each line shows the record and the change that counted`}>
+      {queue && metric?.kind === 'pending' && PENDING_HELP[metric.pending ?? ''] && <p className="mb-3 text-sm text-ink-soft">{PENDING_HELP[metric.pending ?? '']}</p>}
       {metric?.kind === 'pending' && !queue ? (
         <p className="text-sm text-ink-soft">{PENDING_HELP[metric.pending ?? ''] ?? 'Open items.'} <b className="text-heading">{metric.value}</b> open now. They are listed in your task queue on the Dashboard and in the Agency List.</p>
       ) : metric?.kind === 'workload' ? (
@@ -278,10 +281,12 @@ export function MetricActivitiesModal({ open, onClose, label, metric, employeeId
                 tabIndex={linkOf(r) ? 0 : undefined} onClick={() => open_(r)} onKeyDown={(e) => { if (e.key === 'Enter') open_(r); }}
                 title={linkOf(r) ? 'Open this record' : undefined}>
                 <div className="flex flex-wrap items-center gap-2">
-                  {queue ? <span className="font-semibold text-heading">{who(r) ?? 'Student'}</span>
+                  {queue ? <span className="font-semibold text-heading">{r.record_kind && r.record_kind !== 'Application' && r.record_kind !== 'Escalation' ? r.record_name : who(r) ?? r.record_name ?? 'Student'}</span>
                     : <span className="font-semibold text-heading">{r.what}{(r.quantity ?? 1) > 1 && <span className="text-ink-soft"> × {r.quantity}</span>}</span>}
                   {r.occurred_at && <span className="text-xs text-ink-mute">{companyTime(r.occurred_at)} · {r.source === 'crm' ? 'Recorded from the CRM' : 'Logged'}</span>}
+                  {queue && r.record_kind && r.record_kind !== 'Application' && r.record_kind !== 'Escalation' && <span className="text-xs text-ink-mute">{r.record_kind}</span>}
                   {queue && r.state && <Badge tone="slate">{r.state}</Badge>}
+                  {!queue && metric?.team && r.done_by && <span className="text-xs text-ink-soft">by {r.done_by}</span>}
                   {r.voided && <Badge tone="slate">Removed</Badge>}
                 </div>
                 {!queue && (r.record_name || who(r)) && (

@@ -8,12 +8,12 @@ import { rpc } from './agencies';
 
 export interface DirectoryClient {
   key: string; partner_id: string | null; agency_id: string | null; name: string; country: string | null; city: string | null; agency_type: string | null;
-  business_status: 'verified' | 'historical'; onboarded_on: string | null; main_officer_id: string | null; main_officer: string | null;
+  business_status: 'verified' | 'historical' | 'not_onboarded'; onboarded_on: string | null; main_officer_id: string | null; main_officer: string | null;
   sub_officer_id: string | null; sub_officer: string | null; mine: boolean; contact_name: string | null; phone: string | null; email: string | null;
 }
 export interface MyClient {
   key: string; partner_id: string | null; agency_id: string | null; name: string; country: string | null; city: string | null; agency_type: string | null;
-  business_status: 'verified' | 'historical'; onboarded_on: string | null; main_officer: string | null; contact_name: string | null; phone: string | null; email: string | null;
+  business_status: 'verified' | 'historical' | 'not_onboarded'; onboarded_on: string | null; main_officer: string | null; contact_name: string | null; phone: string | null; email: string | null;
   applications: number; pending: number; submitted: number; offers: number; visa_granted: number; last_activity: string | null; next_follow_up: string | null;
 }
 export interface ClientActivity {

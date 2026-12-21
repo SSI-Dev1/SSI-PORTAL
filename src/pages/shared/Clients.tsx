@@ -1,7 +1,7 @@
 // Partner Success workspace (0047). Agency List: every onboarded client, read-only. My Clients:
 // clients where I am the Sub Officer (decided by the server), with applications attributed to me.
 // Client details: contact details and Log Activity only for my own clients.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Award, Briefcase, ListChecks, Trash2, Building2, CalendarClock, ClipboardList, FileStack, Hourglass, NotebookPen, Plus, Send, Users } from 'lucide-react';
 import { RecordTaskHistory, RecordTaskModal, canRaiseRecordTasks } from '../../components/RecordTaskModal';
@@ -10,14 +10,16 @@ import { Alert, Badge, Button, Card, CardHeader, DatePicker, EmptyState, Field, 
 import { KPI } from '../../components/hr';
 import { leadQueue, useLeads } from '../../lib/leads';
 import { useToast } from '../../components/feedback';
-import { useStore } from '../../store/store';
+import { useScoped, useStore } from '../../store/store';
 import { greeting, matches } from '../../lib/utils';
 import { AGENCY_TYPE, fmtDate, fmtWhen, rpc, today, typeKey } from '../../lib/agencies';
 import {
   CLIENT_ACTIVITY, OUTCOME, useClientActivities, useClientDirectory, useMyClients, usePortfolio, type ClientActivityKind, type DirectoryClient,
 } from '../../lib/clients';
 
-const STATUS = { verified: { label: 'Onboarded', tone: 'green' as const }, historical: { label: 'Onboarded (historical)', tone: 'slate' as const } };
+const STATUS = { verified: { label: 'Onboarded', tone: 'green' as const }, historical: { label: 'Onboarded (historical)', tone: 'slate' as const },
+  /** 0097: an Agency List agency you are Sub Officer of, not an onboarded client yet. */
+  not_onboarded: { label: 'Not onboarded yet', tone: 'navy' as const } };
 const enc = (k: string) => encodeURIComponent(k);
 
 // ------------------------------------------------------------------ Agency List (all onboarded clients)
@@ -108,6 +110,39 @@ export function MyClientsPage() {
   );
 }
 
+// ------------------------------------------------------------------ client students (0097)
+interface ClientStudent { id: string; name: string | null; student_no: number | null; status: string; created_at: string; applications: number }
+/** The client's students (its partner record's, and those added under the agency from the Agency List). Shown to its Sub Officer
+ *  and staff with full client access; the server returns nothing to anyone else, and the card then stays hidden. */
+function ClientStudents({ clientKey }: { clientKey: string }) {
+  const scoped = useScoped();
+  const navigate = useNavigate();
+  const [rows, setRows] = useState<ClientStudent[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setRows(null);
+    void rpc<ClientStudent[]>('my_client_students', { p_key: clientKey }).then((r) => { if (alive) setRows(r.ok ? r.data ?? [] : []); });
+    return () => { alive = false; };
+  }, [clientKey]);
+  if (!rows || rows.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader title={`Students (${rows.length})`} subtitle="Students of this agent — open one to see the profile and applications." />
+      <ul className="divide-y divide-line">
+        {rows.map((s) => (
+          <li key={s.id}>
+            <button type="button" onClick={() => navigate(`${scoped.base}/students/${s.id}`)} className="flex w-full items-center justify-between gap-3 px-5 py-2.5 text-left text-sm hover:bg-canvas">
+              <span className="min-w-0"><span className="font-medium text-heading">{s.name ?? 'Student'}</span>
+                {s.student_no != null && <span className="ml-2 text-xs text-ink-mute">STU{String(s.student_no).padStart(6, '0')}</span>}</span>
+              <span className="flex shrink-0 items-center gap-2 text-xs text-ink-soft">{s.applications} application{s.applications === 1 ? '' : 's'}<Badge tone="slate">{s.status}</Badge></span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 // ------------------------------------------------------------------ client details
 export function ClientDetail() {
   const { key: raw = '' } = useParams();
@@ -162,6 +197,7 @@ export function ClientDetail() {
               <KPI label="Offers" value={m.offers} icon={Award} tone="green" />
             </div>
           )}
+          <ClientStudents clientKey={c.key} />
           {c.mine && (
             <Card>
               <CardHeader title="Activity history" subtitle="Relationship work logged on this client." />
